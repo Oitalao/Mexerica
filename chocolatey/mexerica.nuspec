@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>mexerica</id>
+    <version>1.5.0</version>
+    <packageSourceUrl>https://github.com/Oitalao/Mexerica/tree/main/chocolatey</packageSourceUrl>
+    <owners>Oitalao</owners>
+    <title>Mexerica</title>
+    <authors>Ítalo Sêne</authors>
+    <projectUrl>https://oitalao.github.io/Mexerica/</projectUrl>
+    <iconUrl>https://cdn.jsdelivr.net/gh/Oitalao/Mexerica@main/assets/icone/mexerica-1024.png</iconUrl>
+    <copyright>Copyright (c) 2026 Ítalo Sêne</copyright>
+    <licenseUrl>https://github.com/Oitalao/Mexerica/blob/main/LICENSE</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <projectSourceUrl>https://github.com/Oitalao/Mexerica</projectSourceUrl>
+    <docsUrl>https://github.com/Oitalao/Mexerica/blob/main/README.en.md</docsUrl>
+    <bugTrackerUrl>https://github.com/Oitalao/Mexerica/issues</bugTrackerUrl>
+    <tags>mexerica converter file-converter image-converter video-converter audio-converter pdf heic ocr video-editor drag-and-drop foss</tags>
+    <summary>Free, open-source file converter for Windows. Drag a file, press Space and drop it on the option you want.</summary>
+    <description><![CDATA[Mexerica converts and edits files without opening any program. It sits in the system tray: drag one or more files, press Space without letting go of the mouse, and a wheel appears around the cursor with what you can do with them. It also works from the right-click menu, the keyboard and the command line.
+
+It handles images (HEIC, RAW, PSD, WebP, AVIF and more), audio, video, PDF, Word, Excel, PowerPoint, e-books, subtitles, fonts, 3D models, maps, CAD and archives. Tools include compressing images, videos and PDFs to an exact size, merging and splitting PDFs, OCR, redaction, AI background removal, a photo editor, a timeline video editor and batch renaming.
+
+Everything runs locally; the original file is never changed.
+
+## Package notes
+
+The installer installs Mexerica for the current user (`%LOCALAPPDATA%\Programs\Mexerica`). The interface is available in 13 languages, including English.
+]]></description>
+    <releaseNotes>https://github.com/Oitalao/Mexerica/releases/tag/v1.5.0</releaseNotes>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>
