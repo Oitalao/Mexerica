@@ -6,7 +6,7 @@ dist/
 .vs/
 
 # ferramentas externas (baixadas por scripts/baixar-ferramentas.ps1)
-tools/
+/tools/
 
 # extensão do menu (gerada por scripts/compilar-menu.ps1) e o compilador baixado
 src/menu/MexericaMenu.dll
