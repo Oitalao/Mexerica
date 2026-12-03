@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 
@@ -20,16 +20,99 @@ static class Dialogs
 
     public static P? Compress(string[] fs, string what)
     {
-        long size = fs.Sum(f => new FileInfo(f).Length);
+        var sizes = fs.Select(x => new FileInfo(x).Length).ToArray();
+        long size = sizes.Sum();
         var f = new Form("Comprimir", fs, $"Tamanho atual: {Human(size)}" + (fs.Length > 1 ? " no total" : ""));
         f.Choice("modo", "Como", new[] { ("nivel", "Por nível"), ("pct", "Para uma porcentagem do tamanho"), ("mb", "Para um tamanho exato") }, "nivel");
         f.Choice("nivel", "Nível", new[] { ("leve", "Leve (quase sem perda)"), ("media", "Equilibrado"), ("forte", "Forte (bem menor)") }, "media", Nivel);
         f.Number("pct", "Tamanho final", 50, 1, 99, "% do original", ("modo", new[] { "pct" }));
         double defMb = Math.Max(0.1, Math.Round(size / (double)fs.Length / 1024 / 1024 / 2, 1));
         f.Number("mb", fs.Length > 1 ? "Tamanho máximo de cada um" : "Tamanho máximo", defMb, 0.01, 100000, "MB", ("modo", new[] { "mb" }), decimals: true);
+        // Previsão do resultado. Uma imagem só: comprime de verdade uma cópia em segundo plano e mostra o tamanho exato e
+        // o mesmo trecho antes e depois. Várias imagens por nível: soma do que cada uma daria. No resto (vídeo, áudio, PDF,
+        // porcentagem e tamanho exato), conta simples; por nível dependem do conteúdo e não há previsão.
+        bool single = what == "imagem" && fs.Length == 1 && size <= 80L * 1024 * 1024;
+        bool pictures = single && Config.Now.CompressPreview && Form.Headless == null && Form.TestAnswer == null;
+        System.Windows.Controls.Image? beforeView = null, afterView = null;
+        System.Windows.FrameworkElement? panel = null;
+        if (pictures)
+        {
+            System.Windows.Controls.StackPanel Side(string caption, out System.Windows.Controls.Image view)
+            {
+                view = new System.Windows.Controls.Image { Width = Images.PieceW, Height = Images.PieceH, Stretch = System.Windows.Media.Stretch.Uniform };
+                var frame = new System.Windows.Controls.Border { Width = Images.PieceW, Height = Images.PieceH, Background = Ui.Panel, BorderBrush = Ui.Line, BorderThickness = new System.Windows.Thickness(1), Child = view, ClipToBounds = true };
+                var side = new System.Windows.Controls.StackPanel();
+                side.Children.Add(new System.Windows.Controls.TextBlock { Text = Tr.T(caption), Foreground = Ui.Dim, FontSize = 12, Margin = new System.Windows.Thickness(0, 0, 0, 3) });
+                side.Children.Add(frame);
+                return side;
+            }
+            var row = new System.Windows.Controls.StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new System.Windows.Thickness(0, 10, 0, 0), ToolTip = Tr.T("O mesmo trecho do meio da imagem, em tamanho real. Para não mostrar: Configurações → Arquivos novos.") };
+            var left = Side("Antes", out beforeView); left.Margin = new System.Windows.Thickness(0, 0, 8, 0);
+            row.Children.Add(left); row.Children.Add(Side("Depois", out afterView));
+            f.Add(panel = row);
+        }
+        var trials = new System.Collections.Concurrent.ConcurrentDictionary<string, Images.TrialResult?>();
+        var started = new System.Collections.Generic.HashSet<string>();
+        string lastKey = ""; int stable = 0, working = 0;
+        f.Preview(v =>
+        {
+            var mode = v.S("modo");
+            var key = mode switch { "pct" => "pct|" + v.S("pct"), "mb" => "mb|" + v.S("mb"), _ => "nivel|" + v.S("nivel", "media") };
+            bool trial = single || (what == "imagem" && mode is not ("pct" or "mb") && size <= 80L * 1024 * 1024 && fs.Length <= 20);
+            Images.TrialResult? made = null;
+            bool waiting = false;
+            if (trial)
+            {
+                // Só começa a conta quando o valor parou de mudar (a pessoa ainda pode estar digitando).
+                if (key != lastKey) { lastKey = key; stable = 0; } else stable++;
+                if (!trials.TryGetValue(key, out made))
+                {
+                    waiting = true;
+                    // Uma conta por vez: a do valor que está na tela agora começa quando a anterior acaba
+                    // (mexer várias vezes numa imagem grande não empilha compressões, e fechar a janela deixa no máximo uma terminar).
+                    if (stable >= 1 && System.Threading.Volatile.Read(ref working) == 0 && started.Add(key))
+                    {
+                        var copy = new P(); foreach (var (k, x) in v) copy[k] = x;
+                        System.Threading.Interlocked.Exchange(ref working, 1);
+                        System.Threading.Tasks.Task.Run(() => { try { trials[key] = TrialAll(fs, copy, pictures); } catch { trials[key] = null; } finally { System.Threading.Interlocked.Exchange(ref working, 0); } });
+                    }
+                }
+            }
+            if (panel != null)
+            {
+                panel.Opacity = waiting ? 0.45 : 1;
+                if (made?.After != null) { beforeView!.Source = made.Before; afterView!.Source = made.After; }
+            }
+            long predicted;
+            if (made != null) predicted = made.Size;
+            else if (waiting && mode is not ("pct" or "mb")) return Tr.T("Calculando o tamanho…");
+            else switch (mode)
+            {
+                case "pct": predicted = (long)(size * Math.Clamp(v.D("pct", 50), 1, 99) / 100); break;
+                case "mb": predicted = sizes.Sum(x => Math.Min(x, (long)(Math.Max(0.01, v.D("mb", defMb)) * 1024 * 1024))); break;
+                default: return "";
+            }
+            if (predicted >= size) return Tr.T("Não deve diminuir: o arquivo já está nesse tamanho.");
+            return Tr.T($"Vai ficar com cerca de {Human(predicted)} ({100 - predicted * 100 / Math.Max(1, size)}% menor).");
+        });
         if (what == "video") f.Note("Por tamanho exato o vídeo é feito em duas passadas: demora mais, mas acerta o tamanho.");
         if (what == "pdf") f.Note("Reduz a resolução das imagens do PDF; o texto continua texto.");
         return f.Run();
+    }
+
+    /// O que Comprimir daria para estas imagens: uma só (com as imagens de antes e depois, se pedidas) ou a soma de várias.
+    /// Null se alguma não dá para prever.
+    internal static Images.TrialResult? TrialAll(string[] fs, P p, bool pictures)
+    {
+        if (fs.Length == 1) return Images.Trial(fs[0], p, pictures);
+        long total = 0;
+        foreach (var file in fs)
+        {
+            var one = Images.Trial(file, p, false);
+            if (one == null) return null;
+            total += one.Size;
+        }
+        return new(total, null, null);
     }
 
     public static P? ResizeImage(string[] fs)
@@ -59,13 +142,13 @@ static class Dialogs
     /// Nome do arquivo que resulta de juntar vários. Sem perguntar (opção desligada), usa o nome do primeiro arquivo.
     public static P? MergeName(string[] fs)
     {
-        if (!Config.Now.AskMergeName) return new P();
+        if (!Config.Now.AskMergeName) { Form.Used = true; return new P(); } // sem janela: vale como ajuste fixo, e Repetir pode refazer
         var f = new Form("Juntar", fs);
         var first = Path.GetFileNameWithoutExtension(fs[0].TrimEnd('\\'));
         if (fs.Length > 1) f.Order("ordem", fs, "Ordem no arquivo novo");
         f.Text("nome", "Nome do arquivo novo", first, width: 230);
         f.Check("nao_perguntar", "Não perguntar de novo (usar o nome do primeiro arquivo)", false);
-        f.Note("Para voltar a perguntar: Configurações → Pastas.");
+        f.Note("Para voltar a perguntar: Configurações → Arquivos novos.");
         var p = f.Run();
         if (p == null) return null;
         // Mudou a ordem e não mexeu no nome: o nome acompanha o novo primeiro arquivo.
@@ -77,6 +160,30 @@ static class Dialogs
             c.AskMergeName = false;
             c.Save();
         }
+        return p;
+    }
+
+    /// Converter vários arquivos: um resultado para cada ou, convertidos, todos juntos num arquivo só.
+    public static P? ConvertMerge(string[] fs, string label)
+    {
+        var f = new Form(label, fs);
+        var first = Path.GetFileNameWithoutExtension(fs[0].TrimEnd('\\'));
+        var merge = ("juntar", new[] { "1" });
+        f.Options("juntar", "Resultado", new[]
+        {
+            ("0", "Um arquivo para cada", "Cada arquivo vira o seu, com o mesmo nome."),
+            ("1", "Juntar num arquivo só", "Converte todos e emenda num só, na ordem que você escolher."),
+        }, "0");
+        if (Config.Now.AskMergeName)
+        {
+            f.Order("ordem", fs, "Ordem no arquivo novo", merge);
+            f.Text("nome", "Nome do arquivo novo", first, merge, width: 230);
+        }
+        var p = f.Run();
+        if (p == null) return null;
+        if (p.S("juntar") != "1") { p.Remove("ordem"); p.Remove("nome"); return p; }
+        var ordered = Form.Ordered(fs, p);
+        if (p.S("nome", first) == first && ordered[0] != fs[0]) p["nome"] = Path.GetFileNameWithoutExtension(ordered[0].TrimEnd('\\'));
         return p;
     }
 

@@ -80,15 +80,21 @@ Settings opens with a double click on the Mexerica icon near the clock, or by op
 
 | Feature | What it is for | Where to find it |
 |---|---|---|
-| **Watched Folders** | Everything that lands in a folder is converted on its own. Example: every HEIC photo that arrives in Downloads becomes a JPG. It can also compress anything above a size (e.g. PDFs over 4 MB) or convert and compress; files already in the folder are included | Settings → Folders → Watched Folders → **Choose…** → **Add folder…**, choose the format and save |
-| **Recent conversions** | A list of what was done, with search, thumbnails and buttons to open, open with another program or show in the folder | Right click the icon → **Recent conversions…** |
-| **Customize the wheel** | Hide what you do not use and change the order of the slices | Settings → Wheel appearance → **Customize…** |
-| **Presets** | Your own slice on the wheel. Example: "Website" = JPG, quality 80, up to 1600 px, no location; or "Light MP3" | In the same window: **New preset…** |
-| **Theme and transparency** | Light, dark or same as Windows wheel, more or less transparent | Settings → Wheel appearance → Theme and Opacity |
+| **Watched Folders** | Everything that lands in a folder is converted on its own. Example: every HEIC photo that arrives in Downloads becomes a JPG. It can also compress anything above a size (e.g. PDFs over 4 MB) or convert and compress; files already in the folder are included | Settings → Watched Folders → **Add folder…** |
+| **Recent conversions** | A list of what was done, with search, thumbnails and buttons to open, open with another program, show in the folder or undo (the new file goes to the Recycle Bin) | Right click the icon → **Recent conversions…** |
+| **Customize the wheel** | Drag the slices wherever you want and hide what you do not use | Settings → Wheel |
+| **Presets** | Your own slice on the wheel. Example: "Website" = JPG, quality 80, up to 1600 px, no location; or "Light MP3" | Settings → Presets → **New preset…** |
+| **Tool slice** | A tool with its settings already chosen, without opening a window. Example: "Compress PDF to 4 MB" | In the tool window: **Save as slice…** |
+| **Repeat** | Run the last conversion or tool again on the current files, with the same settings | Actions wheel → **Repeat** |
+| **Clipboard contents** | Convert a copied image or a screenshot | With nothing selected, **Ctrl + Shift + Space**; or right click the icon → **Convert clipboard contents…** |
+| **Folder by type and replace the original** | Send each type of new file (image, video, audio, PDF, document) to its own folder; or put the new file in place of the original, which goes to the Recycle Bin | Settings → New files |
+| **Take your settings with you** | Export and import everything to another computer; Mexerica also automatically keeps one copy a day | Settings → General → Your settings |
+| **Word, Excel and PowerPoint** | With Microsoft Office installed, its files are converted by Office itself; without it, by LibreOffice | Automatic |
+| **Theme and transparency** | Light, dark or same as Windows wheel, more or less transparent | Settings → Wheel → Appearance |
 | **Wheel with sides** | When there are many options, the wheel gets more than one side | **Tab** or the mouse wheel while the wheel is open |
 | **Straight from the browser** | Convert an image or a file from a website without downloading it first | Drag the image or the link from the website, press **Space** and drop it on the option. The file ends up in Downloads |
-| **Language** | Portuguese, English, Spanish, French, German, Italian, Japanese, Korean, Chinese, Russian, Polish, Hindi and Arabic. Mexerica opens in Portuguese | **Configurações** (Settings) → **Idioma** (Language) |
-| **Updates** | A notice near the clock when a new version comes out; one click updates. The downloaded file is checked (SHA-256) before installing | Settings → Updates (check now or turn off the notice) |
+| **Language** | Portuguese, English, Spanish, French, German, Italian, Japanese, Korean, Chinese, Russian, Polish, Hindi and Arabic. Mexerica opens in Portuguese | **Configurações** (Settings) → **Geral** (General) |
+| **Updates** | A notice near the clock when a new version comes out; one click updates. The downloaded file is checked (SHA-256) before installing | Settings → General → Updates (check now or turn off the notice) |
 | **Check program integrity** | Checks that the tools (FFmpeg, Ghostscript, qpdf, ExifTool, LibreOffice), the right-click menu and the data folder are working | Right click the icon → **Check program integrity…** |
 | **Command line** | Everything the wheel can do, from the Command Prompt or in scripts | See [Command line](#command-line) |
 | **Command-line AIs** | If Claude Code or Codex are installed, Mexerica provides them with an up-to-date guide to the `mexerica` command, so they use Mexerica instead of installing other programs | Automatic; uninstalling Mexerica removes the guide |

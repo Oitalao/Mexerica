@@ -19,19 +19,34 @@ static class Paths
     /// Caminho de saída ao lado do original, sem sobrescrever nada.
     public static string Out(string src, string ext, string? suffix = null, string? name = null)
     {
-        var dir = Dir(src);
+        var dir = Dir(src, ext);
         var b = Path.GetFileNameWithoutExtension(src.TrimEnd('\\'));
         if (b.EndsWith(".tar", StringComparison.OrdinalIgnoreCase)) b = b[..^4];
         if (suffix != null) b += $" ({SafeName(suffix)})";
         if (CleanName(name) is { } n) b = n;
         lock (reserved)
         {
-            var p = Path.Combine(dir, $"{b}.{ext}");
-            for (int i = 1; Taken(p); i++) p = Path.Combine(dir, $"{b} ({i}).{ext}");
-            reserved.Add(p);
+            var p = Reserve(i => Path.Combine(dir, i == 0 ? $"{b}.{ext}" : $"{b} ({i}).{ext}"));
             Job.Current?.Companions.Enqueue(p);
             return p;
         }
+    }
+
+    /// Escolhe o primeiro nome livre e o reserva, tudo de uma vez só diante das outras cópias do Mexerica
+    /// (consultar e anotar em momentos separados deixaria duas cópias escolherem o mesmo nome).
+    static string Reserve(Func<int, string> candidate)
+    {
+        string? chosen = null;
+        string Pick(HashSet<string> others)
+        {
+            var p = candidate(0);
+            for (int i = 1; Taken(p) || others.Contains(p); i++) p = candidate(i);
+            return chosen = p;
+        }
+        Shared(null, pick: Pick);
+        chosen ??= Pick(new());
+        reserved.Add(chosen);
+        return chosen;
     }
 
     /// Nome digitado pela pessoa, sem caracteres que o Windows recusa e sem a extensão (se ela digitou). Null se vazio.
@@ -61,34 +76,101 @@ static class Paths
     static bool Taken(string p) => File.Exists(p) || Directory.Exists(p) || reserved.Contains(p);
 
     /// Esquece os nomes reservados (quando nenhum trabalho está rodando).
-    public static void ReleaseNames() { lock (reserved) reserved.Clear(); }
+    public static void ReleaseNames() { lock (reserved) { reserved.Clear(); Shared(null, forget: true); } }
+
+    // Duas cópias do Mexerica ao mesmo tempo (duas chamadas da linha de comando, ou ela e a roda) não enxergam
+    // a reserva em memória uma da outra: os nomes em uso ficam também num arquivo, uma linha "processo<TAB>caminho".
+    static bool sharedMine;
+
+    /// Devolve os nomes reservados por outras cópias vivas. Com add, anota mais um nome desta; com forget, tira os desta.
+    static HashSet<string> Shared(string? add, bool forget = false, Func<HashSet<string>, string>? pick = null)
+    {
+        var others = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (forget && !sharedMine) return others;
+        try
+        {
+            var list = Path.Combine(Data, "nomes-em-uso.txt");
+            if (add == null && !forget && pick == null && !File.Exists(list)) return others;
+            using var mutex = new Mutex(false, @"Local\Mexerica.Nomes");
+            bool held;
+            try { held = mutex.WaitOne(2000); } catch (AbandonedMutexException) { held = true; }
+            if (!held) return others;
+            try
+            {
+                int me = Environment.ProcessId;
+                var alive = new Dictionary<int, bool>();
+                var keep = new List<string>();
+                if (File.Exists(list))
+                    foreach (var line in File.ReadAllLines(list))
+                    {
+                        var parts = line.Split('\t', 2);
+                        if (parts.Length != 2 || !int.TryParse(parts[0], out var pid)) continue;
+                        if (pid == me) { if (!forget) keep.Add(line); continue; }
+                        if (!alive.TryGetValue(pid, out var lives))
+                        {
+                            try { using var other = Process.GetProcessById(pid); lives = !other.HasExited && other.ProcessName.Equals("Mexerica", StringComparison.OrdinalIgnoreCase); }
+                            catch { lives = false; }
+                            alive[pid] = lives;
+                        }
+                        if (lives) { keep.Add(line); others.Add(parts[1]); }
+                    }
+                if (pick != null) add = pick(others);
+                if (add != null) { keep.Add(me + "\t" + add); sharedMine = true; }
+                if (forget) sharedMine = false;
+                if (add != null || forget || keep.Count != (File.Exists(list) ? File.ReadAllLines(list).Length : 0))
+                {
+                    if (keep.Count == 0) File.Delete(list);
+                    else { Directory.CreateDirectory(Data); File.WriteAllLines(list, keep); }
+                }
+            }
+            finally { mutex.ReleaseMutex(); }
+        }
+        catch (Exception ex) { Log.Write("nomes em uso: " + ex.Message); }
+        return others;
+    }
 
     static int users;
     /// Um trabalho começou (janela, menu ou pasta monitorada).
     public static void Enter() { lock (reserved) users++; }
     /// Um trabalho acabou; o último a sair libera os nomes reservados.
-    public static void Leave() { lock (reserved) if (--users <= 0) { users = 0; reserved.Clear(); } }
+    public static void Leave() { lock (reserved) if (--users <= 0) { users = 0; reserved.Clear(); Shared(null, forget: true); } }
 
-    public static string OutDir(string src, string? suffix = null)
+    /// ext: o tipo do que vai dentro da pasta, para ela seguir a pasta própria desse tipo.
+    public static string OutDir(string src, string? suffix = null, string? ext = null)
     {
-        var dir = Dir(src);
+        var dir = Dir(src, ext);
         var b = Path.GetFileNameWithoutExtension(src.TrimEnd('\\'));
         if (b.EndsWith(".tar", StringComparison.OrdinalIgnoreCase)) b = b[..^4];
         if (suffix != null) b += $" ({SafeName(suffix)})";
         lock (reserved)
         {
-            var p = Path.Combine(dir, b);
-            for (int i = 1; Taken(p); i++) p = Path.Combine(dir, $"{b} ({i})");
-            reserved.Add(p);
+            var p = Reserve(i => Path.Combine(dir, i == 0 ? b : $"{b} ({i})"));
             Job.Current?.Companions.Enqueue(p);
             return p;
         }
     }
 
-    /// Pasta de saída: a escolhida nas configurações ou a do original.
-    static string Dir(string src)
+    /// Tipos que podem ter pasta própria para os arquivos novos, pela extensão do arquivo novo.
+    internal static string TypeKey(string ext) => Catalog.KindOf("x." + ext.TrimStart('.')) switch
+    {
+        Kind.Image or Kind.Svg => "Image", Kind.Video => "Video", Kind.Audio => "Audio", Kind.Pdf => "Pdf",
+        Kind.Doc or Kind.Sheet or Kind.Slides or Kind.Csv or Kind.Text or Kind.Markdown or Kind.Html or Kind.Epub => "Doc",
+        _ => "",
+    };
+
+    /// A pasta escolhida para arquivos novos com essa extensão (a do tipo, ou a geral); vazio = ao lado do original.
+    internal static string ChosenDir(string? ext)
+    {
+        var c = Config.Now;
+        if (ext != null && c.OutputDirs.TryGetValue(TypeKey(ext), out var own) && own.Length > 0 && Directory.Exists(own) && Writable(own)) return own;
+        return c.OutputDir.Length > 0 && Directory.Exists(c.OutputDir) && Writable(c.OutputDir) ? c.OutputDir : "";
+    }
+
+    /// Pasta de saída: a escolhida nas configurações (a do tipo do arquivo novo, ou a geral) ou a do original.
+    static string Dir(string src, string? ext = null)
     {
         if (sources.TryGetValue(src, out var original)) src = original;
+        if (ChosenDir(ext) is { Length: > 0 } chosen) return chosen;
         var o = Config.Now.OutputDir;
         if (o.Length > 0 && Directory.Exists(o) && Writable(o)) return o;
         var d = Path.GetDirectoryName(src.TrimEnd('\\'))!;

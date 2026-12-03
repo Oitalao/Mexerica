@@ -80,15 +80,21 @@ Die Einstellungen öffnen sich mit einem Doppelklick auf das Mexerica-Symbol neb
 
 | Funktion | Wofür | Wo |
 |---|---|---|
-| **Überwachte Ordner** | Alles, was in einem Ordner landet, wird von selbst umgewandelt. Beispiel: Jedes HEIC-Foto, das in Downloads ankommt, wird zu JPG. Kann auch alles über einer Größe komprimieren (z. B. PDFs über 4 MB) oder umwandeln und komprimieren; was schon im Ordner liegt, wird mitverarbeitet | Einstellungen → Ordner → Überwachte Ordner → **Auswählen…** → **Ordner hinzufügen…**, Format wählen und speichern |
-| **Aktuelle Konvertierungen** | Liste dessen, was gemacht wurde, mit Suche, Vorschaubildern und Knöpfen zum Öffnen, Öffnen mit einem anderen Programm oder Anzeigen im Ordner | Rechtsklick auf das Symbol → **Aktuelle Konvertierungen…** |
-| **Rad anpassen** | Ausblenden, was Sie nicht benutzen, und die Reihenfolge der Felder ändern | Einstellungen → Aussehen des Rades → **Anpassen…** |
-| **Voreinstellungen** | Ein eigenes Feld auf dem Rad. Beispiel: "Website" = JPG, Qualität 80, bis 1600 px, ohne Standort; oder "MP3 klein" | Im selben Fenster: **Neue Voreinstellung…** |
-| **Thema und Transparenz** | Helles, dunkles oder an Windows angepasstes Rad, mehr oder weniger durchsichtig | Einstellungen → Aussehen des Rades → Thema und Deckkraft |
+| **Überwachte Ordner** | Alles, was in einem Ordner landet, wird von selbst umgewandelt. Beispiel: Jedes HEIC-Foto, das in Downloads ankommt, wird zu JPG. Kann auch alles über einer Größe komprimieren (z. B. PDFs über 4 MB) oder umwandeln und komprimieren; was schon im Ordner liegt, wird mitverarbeitet | Einstellungen → Überwachte Ordner → **Ordner hinzufügen…** |
+| **Aktuelle Konvertierungen** | Liste dessen, was gemacht wurde, mit Suche, Vorschaubildern und Knöpfen zum Öffnen, Öffnen mit einem anderen Programm, Anzeigen im Ordner oder Rückgängigmachen (die neue Datei wird in den Papierkorb verschoben) | Rechtsklick auf das Symbol → **Aktuelle Konvertierungen…** |
+| **Rad anpassen** | Die Felder an die gewünschte Stelle ziehen und ausblenden, was Sie nicht benutzen | Einstellungen → Rad |
+| **Voreinstellungen** | Ein eigenes Feld auf dem Rad. Beispiel: "Website" = JPG, Qualität 80, bis 1600 px, ohne Standort; oder "MP3 klein" | Einstellungen → Voreinstellungen → **Neue Voreinstellung…** |
+| **Werkzeugfeld** | Ein Werkzeug mit bereits gewählten Einstellungen, ohne ein Fenster zu öffnen. Beispiel: "PDF auf 4 MB komprimieren" | Im Werkzeugfenster: **Als Segment speichern…** |
+| **Wiederholen** | Die letzte Konvertierung oder das letzte Werkzeug mit denselben Einstellungen auf die aktuellen Dateien anwenden | Rad Aktionen → **Wiederholen** |
+| **Kopierter Inhalt** | Ein kopiertes Bild oder einen Screenshot umwandeln | Ohne Auswahl **Strg + Umschalt + Leertaste** drücken; oder Rechtsklick auf das Symbol → **Kopierten Inhalt konvertieren…** |
+| **Ordner nach Dateityp und Original ersetzen** | Jeden Typ neuer Dateien (Bild, Video, Audio, PDF, Dokument) in einen eigenen Ordner speichern; oder die neue Datei an die Stelle des Originals setzen, das in den Papierkorb verschoben wird | Einstellungen → Neue Dateien |
+| **Einstellungen mitnehmen** | Alles exportieren und auf einem anderen Computer importieren; Mexerica speichert auch automatisch eine Kopie pro Tag | Einstellungen → Allgemein → Ihre Einstellungen |
+| **Word, Excel und PowerPoint** | Wenn Microsoft Office installiert ist, werden seine Dateien von Office selbst umgewandelt; andernfalls von LibreOffice | Automatisch |
+| **Thema und Transparenz** | Helles, dunkles oder an Windows angepasstes Rad, mehr oder weniger durchsichtig | Einstellungen → Rad → Aussehen |
 | **Rad mit Seiten** | Bei vielen Optionen bekommt das Rad mehr als eine Seite | **Tab** oder Mausrad, während das Rad offen ist |
 | **Direkt aus dem Browser** | Ein Bild oder eine Datei von einer Website umwandeln, ohne sie vorher herunterzuladen | Bild oder Link von der Website ziehen, **Leertaste** drücken und auf der Option loslassen. Die Datei landet in Downloads |
-| **Sprache** | Portugiesisch, Englisch, Spanisch, Französisch, Deutsch, Italienisch, Japanisch, Koreanisch, Chinesisch, Russisch, Polnisch, Hindi und Arabisch. Mexerica startet auf Portugiesisch | **Configurações** (Einstellungen) → **Idioma** (Sprache) |
-| **Aktualisierungen** | Hinweis neben der Uhr, wenn eine neue Version erscheint; ein Klick aktualisiert. Die heruntergeladene Datei wird vor der Installation geprüft (SHA-256) | Einstellungen → Aktualisierungen (jetzt prüfen oder den Hinweis abschalten) |
+| **Sprache** | Portugiesisch, Englisch, Spanisch, Französisch, Deutsch, Italienisch, Japanisch, Koreanisch, Chinesisch, Russisch, Polnisch, Hindi und Arabisch. Mexerica startet auf Portugiesisch | **Configurações** (Einstellungen) → **Geral** (Allgemein) |
+| **Aktualisierungen** | Hinweis neben der Uhr, wenn eine neue Version erscheint; ein Klick aktualisiert. Die heruntergeladene Datei wird vor der Installation geprüft (SHA-256) | Einstellungen → Allgemein → Aktualisierungen (jetzt prüfen oder den Hinweis abschalten) |
 | **Programmintegrität prüfen** | Prüft, ob die Tools (FFmpeg, Ghostscript, qpdf, ExifTool, LibreOffice), das Rechtsklickmenü und der Datenordner funktionieren | Rechtsklick auf das Symbol → **Programmintegrität prüfen…** |
 | **Befehlszeile** | Alles, was das Rad kann, über die Eingabeaufforderung oder in Skripten | Siehe [Befehlszeile](#befehlszeile) |
 | **KIs für die Befehlszeile** | Wenn Claude Code oder Codex installiert sind, stellt Mexerica ihnen einen mit jeder Version aktualisierten Leitfaden zum Befehl `mexerica` bereit, damit sie Mexerica statt anderer Programme verwenden | Automatisch; bei der Deinstallation von Mexerica wird der Leitfaden gelöscht |

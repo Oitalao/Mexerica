@@ -64,12 +64,110 @@ static class Office
     /// (não briga com um LibreOffice que a pessoa tenha aberto).
     public static async Task<string> Convert(string src, string ext, string dst, string? infilter = null)
     {
+        // Com filtro de entrada a origem é outra coisa (HTML, CSV, PDF): isso continua com o LibreOffice.
+        if (infilter == null && MsOffice.Missing(src, ext) is { } missing) throw new Exception($"O {missing} não está instalado");
+        if (infilter == null && MsOffice.Takes(src, ext))
+        {
+            try { await MsOffice.Convert(src, ext, dst); return dst; }
+            catch (WrongPasswordException) { throw new Exception("Esse arquivo tem senha"); }
+            catch (Exception ex) when (ex is not OperationCanceledException && !MsOffice.Only && Ok)
+            {
+                Log.Write($"Office: {Path.GetFileName(src)}: {ex.Message} ({ex.InnerException?.Message}); segue no LibreOffice");
+                // O resultado pode sair um pouco diferente do que a pessoa vê: ela precisa saber.
+                Job.Warn(ex is OfficeBusyException ? $"{ex.Message}: usei o LibreOffice. Para sair igual, feche-o e converta de novo." : "O Microsoft Office não converteu esse arquivo: usei o LibreOffice.");
+            }
+        }
+        if (infilter == null && (Catalog.KindOf(src), ext) is (Kind.Doc, "pdf" or "docx" or "odt" or "rtf" or "txt") or (Kind.Sheet, "pdf" or "xlsx" or "ods") or (Kind.Slides, "pdf" or "pptx" or "odp"))
+            return await Batched(src, ext, dst);
+        return await Single(src, ext, dst, infilter);
+    }
+
+    // ---------- Vários documentos num LibreOffice só ----------
+    sealed record Pending(string Src, string Ext, string Dst, Job? Job, TaskCompletionSource<bool> Done);
+    static readonly List<Pending> pending = new();
+
+    /// Espera a vez e leva junto os documentos do mesmo trabalho que também esperam: abrir o LibreOffice
+    /// custa mais que converter. O que a leva não entregar é tentado sozinho, com o erro de sempre.
+    static async Task<string> Batched(string src, string ext, string dst)
+    {
         if (Exe == null) throw new Exception("LibreOffice não encontrado");
-        await gate.WaitAsync(Job.Token);
+        var me = new Pending(src, ext, dst, Job.Current, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        lock (pending) pending.Add(me);
+        try
+        {
+            if (me.Job != null) await Task.Delay(30, Job.Token); // deixa o resto do lote entrar na fila
+            var turn = gate.WaitAsync(Job.Token);
+            await Task.WhenAny(turn, me.Done.Task);
+            if (me.Done.Task.IsCompleted)
+                _ = turn.ContinueWith(t => { if (t.IsCompletedSuccessfully) gate.Release(); }, TaskScheduler.Default); // outro já levou: devolve a vaga
+            else
+            {
+                await turn;
+                var lot = new List<Pending>();
+                try
+                {
+                    lock (pending)
+                        if (pending.Remove(me))
+                        {
+                            lot.Add(me);
+                            // Divide o que espera entre as duas vagas.
+                            var rest = pending.Where(p => me.Job != null && p.Job == me.Job && p.Ext == ext).ToList();
+                            int max = Math.Min(10, (rest.Count + 2) / 2);
+                            foreach (var p in rest)
+                            {
+                                if (lot.Count >= max) break;
+                                // A saída tem o nome da entrada: dois "contrato" não cabem na mesma leva.
+                                if (lot.Any(l => Base(l) == Base(p))) continue;
+                                pending.Remove(p); lot.Add(p);
+                            }
+                        }
+                    if (lot.Count > 1) await RunLot(lot, ext);
+                }
+                finally
+                {
+                    gate.Release();
+                    foreach (var p in lot) p.Done.TrySetResult(File.Exists(p.Dst));
+                }
+            }
+            return await me.Done.Task.WaitAsync(Job.Token) ? dst : await Single(src, ext, dst, null);
+        }
+        finally { lock (pending) pending.Remove(me); }
+    }
+
+    static string Base(Pending p) => Path.GetFileNameWithoutExtension(p.Src).ToUpperInvariant();
+
+    static async Task RunLot(List<Pending> lot, string ext)
+    {
         if (!profiles.TryTake(out var mine)) mine = "lo-perfil-" + Guid.NewGuid().ToString("N")[..6];
         var tmp = Paths.Temp();
         try
         {
+            using var profileLock = await LockProfile(mine);
+            var profile = new Uri(Path.Combine(Paths.Data, mine) + "\\").AbsoluteUri;
+            var a = new List<string> { "-env:UserInstallation=" + profile, "--headless", "--norestore", "--nolockcheck", "--nologo", "--nodefault",
+                "--convert-to", Spec(ext), "--outdir", tmp };
+            a.AddRange(lot.Select(p => p.Src));
+            try { await Proc.Run(Exe!, a, 300); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write("LibreOffice (lote): " + ex.Message); }
+            foreach (var p in lot)
+            {
+                var made = Path.Combine(tmp, Path.GetFileNameWithoutExtension(p.Src) + "." + ext);
+                try { if (File.Exists(made) && new FileInfo(made).Length > 0) File.Move(made, p.Dst); }
+                catch (IOException ex) { Log.Write("LibreOffice (lote): " + ex.Message); }
+            }
+        }
+        finally { Paths.TryDelete(tmp); profiles.Add(mine); }
+    }
+
+    static async Task<string> Single(string src, string ext, string dst, string? infilter)
+    {
+        if (Exe == null) throw new Exception("LibreOffice não encontrado");
+        await gate.WaitAsync(Job.Token);
+        if (!profiles.TryTake(out var mine)) mine = "lo-perfil-" + Guid.NewGuid().ToString("N")[..6];
+        string tmp = "";
+        try
+        {
+            tmp = Paths.Temp();
             using var profileLock = await LockProfile(mine);
             if (infilter?.StartsWith("CSV:", StringComparison.Ordinal) == true)
             {
@@ -93,7 +191,7 @@ static class Office
                 File.Move(extra, Path.Combine(Path.GetDirectoryName(dst)!, Path.GetFileName(extra)), false);
             return dst;
         }
-        finally { Paths.TryDelete(tmp); profiles.Add(mine); gate.Release(); }
+        finally { if (tmp.Length > 0) Paths.TryDelete(tmp); profiles.Add(mine); gate.Release(); }
     }
 
     static async Task<FileStream> LockProfile(string name)
@@ -228,7 +326,7 @@ static class Pdf
             await Render(doc, 0, dst, ext, Config.Now.PdfDpi);
             return dst;
         }
-        var dir = Paths.OutDir(namedAfter, "páginas");
+        var dir = Paths.OutDir(namedAfter, "páginas", ext);
         Directory.CreateDirectory(dir);
         var b = Path.GetFileNameWithoutExtension(namedAfter);
         try
@@ -485,7 +583,7 @@ static class Pdf
         // saida: lado (as partes ficam ao lado do original), pasta ("nome (partes)") ou zip (um ZIP só com as partes).
         var saida = p.S("saida", "lado");
         bool zip = saida == "zip";
-        var tmp = zip ? Paths.Temp() : saida == "pasta" ? Paths.OutDir(src, "partes") : null;
+        var tmp = zip ? Paths.Temp() : saida == "pasta" ? Paths.OutDir(src, "partes", "pdf") : null;
         if (tmp != null) Directory.CreateDirectory(tmp);
         var b = Path.GetFileNameWithoutExtension(src);
         var made = new List<string>();
@@ -498,8 +596,8 @@ static class Pdf
                 // " - parte 1 de N" deixa o Desfazer achar as irmãs (App.UndoFor).
                 var name = $"{b} - parte {i + 1} de {groups.Count} (" + (x == y ? $"p. {x}" : $"p. {x}-{y}") + ")";
                 var dst = tmp != null ? Path.Combine(tmp, name + ".pdf") : Paths.Out(src, "pdf", name: name);
-                await Qpdf.Run(new[] { src, "--pages", ".", $"{x}-{y}", "--", dst });
                 made.Add(dst);
+                await Qpdf.Run(new[] { src, "--pages", ".", $"{x}-{y}", "--", dst });
             }
             if (tmp == null) return made[0];
             if (!zip) return tmp;
@@ -773,7 +871,7 @@ static class TextDocs
                     extension = Path.GetExtension(file).TrimStart('.');
                     bytes = File.ReadAllBytes(file);
                 }
-                if (assets == null) { assets = Paths.OutDir(dst, "imagens"); Directory.CreateDirectory(assets); }
+                if (assets == null) { assets = Paths.OutDir(dst, "imagens", "md"); Directory.CreateDirectory(assets); }
                 var name = $"imagem-{copied.Count + 1}.{extension}";
                 File.WriteAllBytes(Path.Combine(assets, name), bytes);
                 link = Uri.EscapeDataString(Path.GetFileName(assets)) + "/" + Uri.EscapeDataString(name);
@@ -973,6 +1071,7 @@ static class Archives
             var inner = Path.Combine(tmp, "x");
             await ExtractTo(src, inner);
             var dst = Paths.Out(src, ext == "tgz" ? "tar.gz" : ext);
+            try {
             if (ext == "zip") await Task.Run(() => ZipFile.CreateFromDirectory(inner, dst, CompressionLevel.Optimal, false, new UTF8Encoding(false)));
             else await Task.Run(() =>
             {
@@ -985,6 +1084,8 @@ static class Archives
                     tar.WriteEntry(file, Path.GetRelativePath(inner, file).Replace('\\', '/'));
                 }
             });
+            }
+            catch { Paths.TryDelete(dst); throw; } // disco cheio ou cancelado: não fica compactado pela metade
             return dst;
         }
         finally { Paths.TryDelete(tmp); }

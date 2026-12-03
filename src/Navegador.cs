@@ -81,7 +81,19 @@ static class WebDrop
         {
             await using var fs = CreateUnique(Downloads(), name);
             dest = fs.Name;
-            await resp.Content.CopyToAsync(fs);
+            await using var body = await resp.Content.ReadAsStreamAsync();
+            var buffer = new byte[81920];
+            while (true)
+            {
+                // Um minuto sem chegar nada: o site parou de responder.
+                using var stall = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(60));
+                int read;
+                try { read = await body.ReadAsync(buffer, stall.Token); }
+                catch (OperationCanceledException) { throw new Exception("O site parou de responder no meio do download"); }
+                catch (IOException ex) { throw new System.Net.Http.HttpRequestException(ex.Message, ex); } // conexão caiu no meio, como antes
+                if (read == 0) break;
+                await fs.WriteAsync(buffer.AsMemory(0, read));
+            }
             return dest;
         }
         catch { if (dest != null) Paths.TryDelete(dest); throw; }

@@ -68,6 +68,7 @@ static class Actions
             child.StartsWith(Path.TrimEndingDirectorySeparator(parent) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))))
             throw new IOException("Renomeie a pasta e os arquivos dentro dela em etapas separadas.");
         var tmp = new List<(string tmp, string from, string to)>();
+        var arrived = new HashSet<string>();
         try
         {
             foreach (var (from, to) in plan)
@@ -77,19 +78,21 @@ static class Actions
                 tmp.Add((t, from, to));
             }
             foreach (var (t, _, to) in tmp)
+            {
                 if (Directory.Exists(t)) Directory.Move(t, to); else File.Move(t, to);
+                arrived.Add(t);
+            }
             return plan;
         }
         catch
         {
-            // Algo deu errado (arquivo aberto em outro programa): devolve o que já foi mexido ao nome original.
-            foreach (var (t, from, to) in tmp)
-                try
-                {
-                    if (File.Exists(t)) File.Move(t, from); else if (Directory.Exists(t)) Directory.Move(t, from);
-                    else if (File.Exists(to)) File.Move(to, from); else if (Directory.Exists(to)) Directory.Move(to, from);
-                }
-                catch { }
+            // Algo deu errado (arquivo aberto em outro programa, nome ocupado no meio do caminho): desfaz também em duas
+            // etapas. Primeiro os que já tinham chegado ao nome novo voltam ao provisório (um deles pode estar ocupando
+            // o nome antigo de outro); só depois cada um volta ao nome original.
+            foreach (var (t, _, to) in tmp.Where(x => arrived.Contains(x.tmp)))
+                try { if (File.Exists(to)) File.Move(to, t); else if (Directory.Exists(to)) Directory.Move(to, t); } catch { }
+            foreach (var (t, from, _) in tmp)
+                try { if (File.Exists(t)) File.Move(t, from); else if (Directory.Exists(t)) Directory.Move(t, from); } catch { }
             throw new Exception("Não deu para renomear: algum arquivo está aberto em outro programa");
         }
     }

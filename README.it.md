@@ -80,15 +80,21 @@ Le Impostazioni si aprono con doppio clic sull'icona di Mexerica vicino all'orol
 
 | Funzione | A cosa serve | Dove si trova |
 |---|---|---|
-| **Cartelle monitorate** | Tutto quello che arriva in una cartella viene convertito da solo. Es.: ogni foto HEIC che arriva in Download diventa JPG. Può anche comprimere ciò che supera una dimensione (es.: PDF oltre 4 MB) o convertire e comprimere; anche ciò che è già nella cartella viene incluso | Impostazioni → Cartelle → Cartelle monitorate → **Scegli…** → **Aggiungi cartella…**, scegli il formato e salva |
-| **Conversioni recenti** | Elenco di quello che è stato fatto, con ricerca, miniature e pulsanti per aprire, aprire con un altro programma o mostrare nella cartella | Tasto destro sull'icona → **Conversioni recenti…** |
-| **Personalizzare la ruota** | Nascondere quello che non usi e cambiare l'ordine degli spicchi | Impostazioni → Aspetto della ruota → **Personalizza…** |
-| **Preimpostazioni** | Uno spicchio tuo sulla ruota. Es.: "Sito" = JPG, qualità 80, fino a 1600 px, senza posizione; oppure "MP3 leggero" | Nella stessa finestra: **Nuova preimpostazione…** |
-| **Tema e trasparenza** | Ruota chiara, scura o come Windows, più o meno trasparente | Impostazioni → Aspetto della ruota → Tema e Opacità |
+| **Cartelle monitorate** | Tutto quello che arriva in una cartella viene convertito da solo. Es.: ogni foto HEIC che arriva in Download diventa JPG. Può anche comprimere ciò che supera una dimensione (es.: PDF oltre 4 MB) o convertire e comprimere; anche ciò che è già nella cartella viene incluso | Impostazioni → Cartelle monitorate → **Aggiungi cartella…** |
+| **Conversioni recenti** | Elenco di quello che è stato fatto, con ricerca, miniature e pulsanti per aprire, aprire con un altro programma, mostrare nella cartella o annullare (il nuovo file va nel Cestino) | Tasto destro sull'icona → **Conversioni recenti…** |
+| **Personalizzare la ruota** | Trascinare gli spicchi dove vuoi e nascondere quello che non usi | Impostazioni → Ruota |
+| **Preimpostazioni** | Uno spicchio tuo sulla ruota. Es.: "Sito" = JPG, qualità 80, fino a 1600 px, senza posizione; oppure "MP3 leggero" | Impostazioni → Preimpostazioni → **Nuova preimpostazione…** |
+| **Spicchio per uno strumento** | Uno strumento con le impostazioni già scelte, senza aprire una finestra. Es.: "Comprimi PDF fino a 4 MB" | Nella finestra dello strumento: **Salva come spicchio…** |
+| **Ripeti** | Ripete sui file attuali l'ultima conversione o l'ultimo strumento, con le stesse impostazioni | Ruota Azioni → **Ripeti** |
+| **Contenuto copiato** | Convertire un'immagine copiata o una schermata | Senza nulla selezionato, **Ctrl + Maiusc + Spazio**; oppure tasto destro sull'icona → **Converti il contenuto copiato…** |
+| **Cartella per tipo e sostituzione dell’originale** | Inviare ogni tipo di nuovo file (immagine, video, audio, PDF, documento) a una cartella dedicata; oppure mettere il nuovo file al posto dell'originale, che va nel Cestino | Impostazioni → Nuovi file |
+| **Portare con sé le impostazioni** | Esportare e importare tutto su un altro computer; Mexerica salva anche automaticamente una copia al giorno | Impostazioni → Generale → Le tue impostazioni |
+| **Word, Excel e PowerPoint** | Con Microsoft Office installato, i suoi file vengono convertiti da Office stesso; senza, da LibreOffice | Automatico |
+| **Tema e trasparenza** | Ruota chiara, scura o come Windows, più o meno trasparente | Impostazioni → Ruota → Aspetto |
 | **Ruota con più facce** | Quando ci sono molte opzioni, la ruota ha più di una faccia | **Tab** o la rotellina del mouse con la ruota aperta |
 | **Direttamente dal browser** | Convertire un'immagine o un file di un sito senza scaricarlo prima | Trascina l'immagine o il link dal sito, premi **Spazio** e rilascia sull'opzione. Il file finisce in Download |
-| **Lingua** | Portoghese, inglese, spagnolo, francese, tedesco, italiano, giapponese, coreano, cinese, russo, polacco, hindi e arabo. Mexerica si apre in portoghese | **Configurações** (Impostazioni) → **Idioma** (Lingua) |
-| **Aggiornamenti** | Avviso vicino all'orologio quando esce una nuova versione; un clic aggiorna. Il file scaricato viene verificato (SHA-256) prima dell'installazione | Impostazioni → Aggiornamenti (controlla ora o disattiva l'avviso) |
+| **Lingua** | Portoghese, inglese, spagnolo, francese, tedesco, italiano, giapponese, coreano, cinese, russo, polacco, hindi e arabo. Mexerica si apre in portoghese | **Configurações** (Impostazioni) → **Geral** (Generale) |
+| **Aggiornamenti** | Avviso vicino all'orologio quando esce una nuova versione; un clic aggiorna. Il file scaricato viene verificato (SHA-256) prima dell'installazione | Impostazioni → Generale → Aggiornamenti (controlla ora o disattiva l'avviso) |
 | **Verifica l’integrità del programma** | Controlla che gli strumenti (FFmpeg, Ghostscript, qpdf, ExifTool, LibreOffice), il menu del tasto destro e la cartella dei dati funzionino | Tasto destro sull'icona → **Verifica l’integrità del programma…** |
 | **Riga di comando** | Tutto quello che fa la ruota, dal Prompt dei comandi o negli script | Vedi [Riga di comando](#riga-di-comando) |
 | **IA da riga di comando** | Se Claude Code o Codex sono installati, Mexerica fornisce loro una guida aggiornata a ogni versione per usare il comando `mexerica`, così usano Mexerica invece di installare altri programmi | Automatico; disinstallando Mexerica la guida viene eliminata |

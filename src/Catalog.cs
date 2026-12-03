@@ -19,13 +19,13 @@ static class Catalog
         Add(Kind.Audio, "mp3", "m4a", "wav", "flac", "ogg", "oga", "opus", "aif", "aiff", "wma", "aac");
         Add(Kind.Video, "mp4", "mov", "mkv", "webm", "avi", "wmv", "m4v", "flv", "mpg", "mpeg", "3gp", "ts", "mts", "m2ts");
         Add(Kind.Pdf, "pdf");
-        Add(Kind.Doc, "docx", "doc", "docm", "odt", "rtf", "wpd", "pages");
+        Add(Kind.Doc, "docx", "doc", "docm", "dotx", "dotm", "dot", "odt", "rtf", "wpd", "pages");
         Add(Kind.Markdown, "md", "markdown");
         Add(Kind.Text, "txt");
         Add(Kind.Html, "html", "htm", "xhtml");
         Add(Kind.Epub, "epub");
-        Add(Kind.Slides, "pptx", "ppt", "pps", "ppsx", "odp", "key");
-        Add(Kind.Sheet, "xlsx", "xls", "xlsm", "ods", "numbers");
+        Add(Kind.Slides, "pptx", "ppt", "pps", "pot", "pptm", "potx", "potm", "ppsx", "ppsm", "odp", "key");
+        Add(Kind.Sheet, "xlsx", "xls", "xlsm", "xlsb", "xltx", "xltm", "xlt", "ods", "numbers");
         Add(Kind.Csv, "csv", "tsv");
         Add(Kind.Subtitle, "srt", "vtt");
         Add(Kind.Archive, "zip", "tar", "gz", "tgz", "rar", "7z", "bz2", "xz", "tbz2", "txz");
@@ -98,7 +98,7 @@ static class Catalog
     {
         files = Robust.Resolve(files);
         var ops = ForResolved(mode, files);
-        return mode == Mode.Actions ? ops : WheelCustom.Apply(mode, files, ops);
+        return WheelCustom.Apply(mode, files, ops);
     }
 
     static List<Op> ForResolved(Mode mode, string[] files) => mode switch
@@ -121,8 +121,54 @@ static class Catalog
     static List<Op> Conversions(string[] files)
     {
         var list = ConversionsOnly(files);
-        if (files.Length > 1) AddPdfMerge(list, files, Common(files));
+        if (files.Length > 1)
+        {
+            AddPdfMerge(list, files, Common(files));
+            OfferMerge(list, files);
+        }
         return list;
+    }
+
+    /// Vários arquivos: ao escolher o formato, pergunta se é um resultado para cada ou se junta tudo num arquivo só
+    /// (PDF, áudio e vídeo, que dá para emendar).
+    static void OfferMerge(List<Op> list, string[] files)
+    {
+        var k = Common(files);
+        bool pdfAble = AllPdfAble(files);
+        for (int i = 0; i < list.Count; i++)
+        {
+            var o = list[i];
+            if (o.One == null || o.All != null || o.Ask != null) continue;
+            var ext = o.Label.ToLowerInvariant();
+            Func<string[], P, Task<string?>>? merge = null;
+            if (ext == "pdf" && pdfAble) merge = MergeAsPdf;
+            else if (Ff.Ok && k is Kind.Audio or Kind.Video && targets[k.Value].Contains(ext))
+            {
+                var one = o.One; bool video = k == Kind.Video;
+                merge = (fs, p) => MergeMedia(fs, p, ext, video, one);
+            }
+            if (merge == null) continue;
+            var label = o.Label;
+            list[i] = new Op { Label = o.Label, Sub = o.Sub, One = o.One, All = merge, Ask = fs => Dialogs.ConvertMerge(fs, label) };
+        }
+    }
+
+    /// Emenda os áudios ou vídeos (numa pasta temporária) e converte o resultado para o formato escolhido.
+    static async Task<string?> MergeMedia(string[] files, P p, string ext, bool video, Func<string, P, Task<string?>> convert)
+    {
+        var name = Paths.CleanName(p.S("nome")) ?? Paths.CleanName(Path.GetFileNameWithoutExtension(files[0])) ?? "juntos";
+        var tmp = Paths.Temp();
+        try
+        {
+            var joined = await Ff.Concat(files, video, to: Path.Combine(tmp, name));
+            Paths.RedirectSource(joined, files[0]);
+            if (!Path.GetExtension(joined).TrimStart('.').Equals(ext, StringComparison.OrdinalIgnoreCase))
+                return await convert(joined, p);
+            var dst = Paths.Out(files[0], ext, name: name);
+            File.Move(joined, dst);
+            return dst;
+        }
+        finally { Paths.TryDelete(tmp); }
     }
 
     static List<Op> ConversionsOnly(string[] files)
@@ -199,6 +245,8 @@ static class Catalog
         if (!Office.Ok && k is Kind.Doc or Kind.Slides or Kind.Sheet or Kind.Csv)
         {
             // Sem LibreOffice não dá para converter documentos do Office: oferece instalar na hora em vez de uma roda vazia.
+            foreach (var ext in exts.Where(x => files.All(f => MsOffice.Takes(f, x) || x is "png" or "jpg" && k == Kind.Slides && MsOffice.Takes(f, "pdf"))))
+                list.Add(new Op { Label = ext.ToUpperInvariant(), Sub = subs.GetValueOrDefault(ext, ""), One = (f, _) => ConvertOne(f, ext) });
             list.Add(new Op { Label = "LibreOffice", Sub = "instalar para converter", Ui = _ => LibreOfficeSetup.Offer() });
             return list;
         }
@@ -256,6 +304,18 @@ static class Catalog
                     finally { Paths.TryDelete(tmp); }
                 }
                 return await Office.Here(src, ext);
+            case Kind.Sheet when ext is "csv" or "tsv" && Norm(src) is "xlsb" or "xlt" or "xltx" or "xltm":
+            {
+                // O gravador próprio (uma tabela por aba) não lê estes: passa por XLSX.
+                var tmp = Paths.Temp();
+                try
+                {
+                    var book = await Office.Convert(src, "xlsx", Path.Combine(tmp, Path.GetFileNameWithoutExtension(src) + ".xlsx"));
+                    Paths.RedirectSource(book, src);
+                    return await new OfficeSemLibreModule().Convert(book, ext, P.None);
+                }
+                finally { Paths.TryDelete(tmp); }
+            }
             case Kind.Sheet or Kind.Csv: return await Office.Here(src, ext, Office.CsvFilter(src));
             case Kind.Subtitle: return await Task.Run(() => Subtitles.Convert(src, ext));
             case Kind.Archive: return await Archives.Convert(src, ext);

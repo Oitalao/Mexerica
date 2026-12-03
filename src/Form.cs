@@ -21,21 +21,39 @@ sealed class Form : Window
     public readonly List<(string key, string label, string kind, string def, string vals, string? when)> Fields = new();
     static string? When((string key, string[] vals)? s) => s is { } w ? w.key + "=" + string.Join("|", w.vals) : null;
 
+    /// A fatia que abriu a janela (posta por quem chama Ask): com ela a janela lembra os ajustes e pode guardá-los como fatia.
+    public static (Mode mode, string label, string group)? Context;
+    /// Uma janela destas foi respondida desde que quem chamou pôs false: os valores vieram de campos simples, que dá para repetir.
+    public static bool Used;
+    readonly (Mode mode, string label, string group)? context;
+    readonly Dictionary<string, string>? memory;
+    readonly string[] files;
+    string MemoryKey => $"{context!.Value.mode}:{context.Value.group}:{context.Value.label}";
+
+    /// O valor usado da última vez neste campo, se ainda for aceito; senão o padrão.
+    string Recall(string key, string def, Func<string, bool>? valid = null) =>
+        memory != null && Memory.Keeps(key) && memory.TryGetValue(key, out var v) && (valid == null || valid(v)) ? v : def;
+
     public Form(string title, string[] files, string? note = null)
     {
+        this.files = files;
+        context = Context;
+        // Na linha de comando, nos testes e nas capturas valem sempre os padrões.
+        if (context != null && Headless == null && TestAnswer == null && Capture == null && Config.Now.RememberForms)
+            Config.Now.FormMemory.TryGetValue(MemoryKey, out memory);
         Title = "Mexerica: " + Tr.T(title);
         Width = 440; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.Manual; Topmost = true; ShowInTaskbar = true;
         Ui.Dark(this);
-        var st = new StackPanel { Margin = new Thickness(20, 16, 20, 16) };
-        st.Children.Add(new TextBlock { Text = title, FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = Ui.Orange });
+        var st = new StackPanel { Margin = new Thickness(24, 20, 24, 18) };
+        st.Children.Add(new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Ui.Orange });
         st.Children.Add(new TextBlock
         {
             Text = files.Length == 1 ? Path.GetFileName(files[0].TrimEnd('\\')) : $"{files.Length} arquivos",
-            Foreground = Ui.Dim, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 8),
+            Foreground = Ui.Dim, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 14),
         });
         if (note != null) st.Children.Add(new TextBlock { Text = note, Foreground = Ui.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
-        st.Children.Add(body);
+        st.Children.Add(new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, MaxHeight = Math.Max(220, CursorScreenHeight() - 230) });
         var ok = Ui.Button("Fazer", true);
         var cancel = Ui.Button("Cancelar", false);
         ok.Click += (_, _) =>
@@ -44,18 +62,68 @@ sealed class Form : Window
             DialogResult = true;
         };
         cancel.Click += (_, _) => DialogResult = false;
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         bar.Children.Add(cancel); bar.Children.Add(ok);
-        st.Children.Add(bar);
+        var bottom = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 16, 0, 0) };
+        DockPanel.SetDock(bar, Dock.Right);
+        bottom.Children.Add(bar);
+        if (context is { mode: Mode.Tools } && Headless == null && TestAnswer == null)
+        {
+            var keep = Ui.Button("Guardar como fatia…", false);
+            keep.Margin = new Thickness(0, 0, 8, 0);
+            keep.ToolTip = Tr.T("Cria uma fatia na roda Ferramentas que faz isto com estes ajustes, sem abrir esta janela.");
+            keep.Click += (_, _) => KeepAsSlice();
+            DockPanel.SetDock(keep, Dock.Left);
+            bottom.Children.Add(keep);
+            // Senha não se guarda: janela que pede senha não vira fatia.
+            Loaded += (_, _) => { if (Memory.Secret(values.Keys)) keep.Visibility = Visibility.Collapsed; };
+        }
+        st.Children.Add(bottom);
         Content = st;
         Loaded += (_, _) => PlaceNearCursor(this);
+    }
+
+    void KeepAsSlice()
+    {
+        foreach (var c in checks) { var err = c(); if (err != null) { Tr.Box(this, err, "Mexerica", MessageBoxButton.OK, MessageBoxImage.Warning); return; } }
+        var (mode, label, group) = context!.Value;
+        var taken = Catalog.For(mode, files).Select(o => o.Label).ToList();
+        Context = null;
+        try
+        {
+            var ask = new Form("Guardar como fatia", new[] { label }, "A fatia aparece na roda Ferramentas deste tipo de arquivo e faz isto com os ajustes desta janela, sem perguntar. Para tirar: Configurações → Predefinições.") { Owner = this };
+            ask.Text("fatia", "Nome na roda", "", validate: v =>
+                v.Trim().Length == 0 ? "Dê um nome à fatia." :
+                v.Trim().Length > 14 ? "Use até 14 letras, para caber na fatia." :
+                taken.Any(t => string.Equals(t, v.Trim(), StringComparison.OrdinalIgnoreCase)) ? "Já existe uma fatia com esse nome. Use outro." : null, width: 200);
+            var answer = ask.Run();
+            if (answer == null) return;
+            var config = Config.Now;
+            config.ToolPresets.Add(new ToolPreset { Name = answer.S("fatia").Trim(), Group = group, Tool = label, Params = Memory.Clean(values, true) });
+            config.Save();
+            App.Toast.Show("Fatia guardada", $"“{answer.S("fatia").Trim()}” já está na roda Ferramentas.");
+        }
+        finally { Context = context; }
+    }
+
+    /// Altura útil do monitor onde o mouse está (é nele que a janela abre), em unidades do WPF.
+    static double CursorScreenHeight()
+    {
+        try
+        {
+            Native.GetCursorPos(out var p);
+            return System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(p.X, p.Y)).WorkingArea.Height / Native.ScaleAt(p);
+        }
+        catch { return SystemParameters.WorkArea.Height; }
     }
 
     public static void PlaceNearCursor(Window w)
     {
         Native.GetCursorPos(out var p);
         var k = Native.ScaleAt(p);
-        var wa = SystemParameters.WorkArea;
+        // Área útil do monitor onde o mouse está (no principal, é a mesma de SystemParameters.WorkArea).
+        var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(p.X, p.Y)).WorkingArea;
+        var wa = new Rect(screen.Left / k, screen.Top / k, screen.Width / k, screen.Height / k);
         double x = p.X / k - w.ActualWidth / 2, y = p.Y / k - w.ActualHeight / 3;
         w.Left = Math.Max(wa.Left + 8, Math.Min(x, wa.Right - w.ActualWidth - 8));
         w.Top = Math.Max(wa.Top + 8, Math.Min(y, wa.Bottom - w.ActualHeight - 8));
@@ -79,6 +147,7 @@ sealed class Form : Window
 
     public Form Choice(string key, string label, (string value, string label)[] options, string def, (string key, string[] vals)? showIf = null)
     {
+        def = Recall(key, def, v => options.Any(o => o.value == v));
         values[key] = def;
         Fields.Add((key, label, "escolha", def, string.Join(" | ", options.Select(o => $"{o.value} ({o.label})")), When(showIf)));
         var cb = Ui.Combo(options, def, v => { values[key] = v; Refresh(); });
@@ -89,8 +158,31 @@ sealed class Form : Window
         return this;
     }
 
+    /// Escolha entre poucas opções, cada uma num cartão com uma frase que explica o que acontece.
+    public Form Options(string key, string label, (string value, string label, string note)[] options, string def)
+    {
+        def = Recall(key, def, v => options.Any(o => o.value == v));
+        values[key] = def;
+        Fields.Add((key, label, "escolha", def, string.Join(" | ", options.Select(o => $"{o.value} ({o.label})")), null));
+        var grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = options.Length, Margin = new Thickness(-4, 2, -4, 10) };
+        foreach (var o in options)
+        {
+            var text = new StackPanel();
+            text.Children.Add(new TextBlock { Text = Tr.T(o.label), FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            text.Children.Add(new TextBlock { Text = Tr.T(o.note), Foreground = Ui.Dim, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+            var choice = new RadioButton { Style = (Style)Tema.Dictionary()["Option"], GroupName = key, Content = text, IsChecked = o.value == def, Margin = new Thickness(4, 0, 4, 0) };
+            var value = o.value;
+            choice.Checked += (_, _) => { values[key] = value; Refresh(); };
+            grid.Children.Add(choice);
+        }
+        body.Children.Add(grid);
+        checks.Add(() => options.Any(o => o.value == values.S(key)) ? null : $"{label}: escolha uma das opções.");
+        return this;
+    }
+
     public Form Number(string key, string label, double def, double min, double max, string suffix = "", (string key, string[] vals)? showIf = null, bool decimals = false)
     {
+        def = double.Parse(Recall(key, def.ToString(CultureInfo.InvariantCulture), v => double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) && n >= min && n <= max), CultureInfo.InvariantCulture);
         values[key] = def.ToString(CultureInfo.InvariantCulture);
         var range = $"{min.ToString(CultureInfo.InvariantCulture)} a {max.ToString(CultureInfo.InvariantCulture)}";
         Fields.Add((key, label, "número", values[key], range + (suffix.Length > 0 ? " " + suffix : ""), When(showIf)));
@@ -113,6 +205,7 @@ sealed class Form : Window
 
     public Form Text(string key, string label, string def, (string key, string[] vals)? showIf = null, Func<string, string?>? validate = null, double width = 200)
     {
+        def = Recall(key, def);
         values[key] = def;
         Fields.Add((key, label, "texto", def, "", When(showIf)));
         var tb = Ui.Text(def, width);
@@ -125,6 +218,7 @@ sealed class Form : Window
 
     public Form Color(string key, string label, string def, (string key, string[] vals)? showIf = null)
     {
+        def = Recall(key, def, v => { try { _ = (System.Windows.Media.Color)ColorConverter.ConvertFromString(v); return true; } catch { return false; } });
         values[key] = def;
         Fields.Add((key, label, "cor", def, "#RRGGBB", When(showIf)));
         var sw = new Border { Width = 26, Height = 22, CornerRadius = new CornerRadius(4), BorderBrush = Ui.Line, BorderThickness = new Thickness(1), Margin = new Thickness(6, 0, 0, 0) };
@@ -154,6 +248,7 @@ sealed class Form : Window
 
     public Form Check(string key, string label, bool def)
     {
+        def = Recall(key, def ? "1" : "0", v => v is "1" or "0") == "1";
         values[key] = def ? "1" : "0";
         Fields.Add((key, label, "sim/não", values[key], "1 | 0", null));
         body.Children.Add(Ui.Check(label, def, v => values[key] = v ? "1" : "0"));
@@ -161,15 +256,15 @@ sealed class Form : Window
     }
 
     /// Lista dos arquivos para pôr em ordem (setas ou arrastar). Grava em key os índices originais na nova ordem ("2,0,1").
-    public Form Order(string key, string[] files, string label = "Ordem")
+    public Form Order(string key, string[] files, string label = "Ordem", (string key, string[] vals)? showIf = null)
     {
         var order = Enumerable.Range(0, files.Length).ToList();
         void Save() => values[key] = string.Join(",", order);
         Save();
-        Fields.Add((key, label, "ordem", values[key], "na linha de comando vale a ordem dos arquivos", null));
+        Fields.Add((key, label, "ordem", values[key], "na linha de comando vale a ordem dos arquivos", When(showIf)));
         var list = new ListBox
         {
-            Height = Math.Min(220, 26 * files.Length + 8), Background = Ui.Panel, Foreground = Ui.Fg, BorderBrush = Ui.Line,
+            Height = Math.Min(230, 31 * files.Length + 10), Background = Ui.Panel, Foreground = Ui.Fg, BorderBrush = Ui.Line,
             AllowDrop = true, Margin = new Thickness(0, 4, 0, 0),
         };
         void Fill(int sel)
@@ -212,11 +307,16 @@ sealed class Form : Window
         var grid = new DockPanel();
         DockPanel.SetDock(btns, Dock.Right);
         grid.Children.Add(btns); grid.Children.Add(list);
-        body.Children.Add(new TextBlock { Text = Tr.T(label), Foreground = Ui.Fg, Margin = new Thickness(0, 6, 0, 0) });
-        body.Children.Add(grid);
-        body.Children.Add(new TextBlock { Text = Tr.T("Arraste ou use as setas para mudar a ordem."), Foreground = Ui.Dim, FontSize = 12, Margin = new Thickness(0, 2, 0, 4) });
+        var block = new StackPanel { Tag = key };
+        block.Children.Add(new TextBlock { Text = Tr.T(label), Foreground = Ui.Fg, Margin = new Thickness(0, 6, 0, 0) });
+        block.Children.Add(grid);
+        block.Children.Add(new TextBlock { Text = Tr.T("Arraste ou use as setas para mudar a ordem."), Foreground = Ui.Dim, FontSize = 12, Margin = new Thickness(0, 2, 0, 4) });
+        Add(block, showIf);
         return this;
     }
+
+    /// Uma peça qualquer no meio dos campos (ex.: as duas imagens de antes e depois).
+    public Form Add(FrameworkElement element) { body.Children.Add(element); return this; }
 
     /// Avisado quando a ordem muda (para atualizar uma prévia).
     public event Action? Changed;
@@ -270,9 +370,16 @@ sealed class Form : Window
 
     public P? Run()
     {
+        Used = true;
         if (TestAnswer != null) return TestAnswer(this);
         if (Headless != null) { Headless.Add(this); return values; }
         if (Capture != null) { Capture(this); return null; }
-        return ShowDialog() == true ? values : null;
+        if (ShowDialog() != true) return null;
+        if (context != null && Config.Now.RememberForms)
+        {
+            Config.Now.FormMemory[MemoryKey] = Memory.Clean(values);
+            Config.Now.Save();
+        }
+        return values;
     }
 }

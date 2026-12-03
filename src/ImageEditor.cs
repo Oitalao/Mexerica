@@ -428,6 +428,7 @@ sealed class ImageEditor : Window
         var f = new Form("Texto", new[] { "anotação" });
         f.Text("t", "Texto", "", validate: v => v.Trim().Length == 0 ? "Escreva o texto." : null, width: 240);
         var r = f.Run();
+        Form.Used = false; // esta janelinha é do editor, não a de ajustes da ferramenta
         if (r == null) return;
         var tb = new TextBlock { Text = r.S("t"), Foreground = brush, FontSize = Math.Max(8, size), FontWeight = FontWeights.SemiBold, FontFamily = new FontFamily("Segoe UI") };
         Tr.Raw(tb); // Texto desenhado pelo usuário deve permanecer literal.

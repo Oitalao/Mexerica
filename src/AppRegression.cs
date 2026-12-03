@@ -156,14 +156,21 @@ static class AppRegression
         });
         Test("resultado de PDF desbloqueado fica fora do temporário", () =>
         {
-            var original = Directory.GetFiles(Path.Combine(Paths.Data, "senha0"), "*com senha*.pdf").First();
+            // O teste faz o próprio PDF com senha: não depende de amostra deixada por outra bateria.
+            var folder = Path.Combine(Paths.Data, "senha0"); Directory.CreateDirectory(folder);
+            var plain = Path.Combine(folder, "sem senha.pdf");
+            var original = Path.Combine(folder, "com senha.pdf");
+            using (var document = new PdfSharp.Pdf.PdfDocument()) { document.AddPage(); document.Save(plain); }
+            Qpdf.Run(new[] { "--encrypt", "teste-123", "teste-123", "256", "--", plain, original }).GetAwaiter().GetResult();
             Form.TestAnswer = _ => new P { ["senha"] = "teste-123" };
             string? tmp = null;
             try
             {
                 var unlocked = OnUi(() => (Task<(string[] files, string? tmp)>)Call(typeof(App), null, "UnlockPdfs", (object)new[] { original })!); tmp = unlocked.tmp;
                 var output = Pdf.Organize(unlocked.files[0], new P { ["ordem"] = "1r90" }).GetAwaiter().GetResult();
-                Require(Path.GetDirectoryName(output) == Path.GetDirectoryName(original), "resultado seria apagado junto com " + tmp);
+                // Ao lado do original; ou em Downloads, quando a pasta de teste fica dentro da pasta temporária do Windows.
+                var where = Path.GetDirectoryName(output);
+                Require(where == Path.GetDirectoryName(original) || where == Paths.Downloads(), "resultado seria apagado junto com " + tmp + ": " + output);
                 Paths.TryDelete(tmp!); tmp = null;
                 using var result = UglyToad.PdfPig.PdfDocument.Open(output);
                 Require(result.NumberOfPages == 1, "PDF final foi perdido ao limpar os temporários");
@@ -281,12 +288,439 @@ static class AppRegression
             var dst = WebDrop.Download(server.url).GetAwaiter().GetResult(); server.done.GetAwaiter().GetResult();
             Require(File.ReadAllText(dst) == "arquivo completo", "download incorreto");
         });
-        Test("cancelar personalização preserva preferências", () =>
+        Test("roda de personalizar: arrastar muda o lugar, esconde e mostra, e grava na hora", () =>
         {
-            var config = new Config(); var window = new CustomizeWindow(config);
-            var check = Logical(window).OfType<CheckBox>().First(); check.IsChecked = false;
-            Require(config.WheelHidden.Count == 0, "preferências mudaram antes de Salvar");
+            Config.Override(new Config { UseGpu = false });
+            var window = new SettingsWindow("roda");
+            var editor = window.Editor!;
+            int changes = 0; editor.Changed += () => changes++;
+            var first = editor.Shown[0];
+            void Drag(Point from, Point to) { Require(editor.Press(from), "não pegou a fatia"); editor.MoveTo(from + new Vector(8, 8), true); editor.MoveTo(to, true); editor.Release(to); }
+            Drag(editor.SliceCenter(0), editor.SliceCenter(3));
+            Require(editor.Shown.IndexOf(first) == 3, "fatia não foi para a posição 4: " + string.Join(",", editor.Shown.Take(5)));
+            var key = WheelCustom.Key(Mode.Convert, WheelCustom.Group("x.jpg"));
+            Require(Config.Now.WheelOrder[key][3] == first, "a ordem não valeu na hora");
+            Require(Catalog.For(Mode.Convert, new[] { "x.jpg" })[2].Label == editor.Shown[2], "a roda de verdade não acompanhou a de personalizar");
+            Drag(editor.SliceCenter(3), editor.TrayPoint);
+            Require(editor.Hidden.SequenceEqual(new[] { first }) && !editor.Shown.Contains(first), "não escondeu");
+            Require(Config.Now.WheelHidden[key].SequenceEqual(new[] { first }) && Config.Now.WheelOrder[key][^1] == first, "não gravou o escondido");
+            var onDisk = JsonSerializer.Deserialize<Config>(File.ReadAllText(Path.Combine(Paths.Data, "config.json")))!;
+            Require(onDisk.WheelHidden[key].SequenceEqual(new[] { first }), "não gravou no arquivo");
+            editor.Press(editor.TrayPoint with { X = 30 }); // a ficha começa no canto esquerdo
+            editor.MoveTo(new Point(40, editor.TrayPoint.Y), true); editor.MoveTo(editor.SliceCenter(1), true); editor.Release(editor.SliceCenter(1));
+            Require(editor.Shown.IndexOf(first) == 1 && editor.Hidden.Count == 0, "não voltou para a roda na posição 2");
+            Require(changes == 3, "avisos de mudança: " + changes);
         });
+        Test("roda: fatia que a ordem salva não conhece fica no lugar natural", () =>
+        {
+            var config = new Config { UseGpu = false };
+            // Ordem salva a partir de um JPG (sem a fatia JPG), com PNG levado para o fim.
+            var fromJpg = Catalog.For(Mode.Convert, new[] { "x.jpg" }).Select(o => o.Label).ToList();
+            fromJpg.Remove("PNG"); fromJpg.Add("PNG");
+            config.WheelOrder[WheelCustom.Key(Mode.Convert, "Image")] = fromJpg;
+            Config.Override(config);
+            var forPng = Catalog.For(Mode.Convert, new[] { "x.png" }).Select(o => o.Label).ToList();
+            Require(forPng.IndexOf("JPG") == 0, "JPG deveria abrir a roda de um PNG, ficou na posição " + (forPng.IndexOf("JPG") + 1));
+        });
+        Test("roda de Ações aceita ordem e esconder", () =>
+        {
+            var config = new Config { UseGpu = false };
+            config.WheelOrder["Actions"] = new() { "Renomear", "Copiar", "Compartilhar", "Flutuar", "Mover", "Caminho", "Terminal" };
+            config.WheelHidden["Actions"] = new() { "Terminal" };
+            Config.Override(config);
+            var actions = Catalog.For(Mode.Actions, new[] { "x.jpg" }).Select(o => o.Label).ToList();
+            Require(actions[0] == "Renomear" && actions[1] == "Copiar" && !actions.Contains("Terminal"), string.Join(",", actions));
+        });
+        Test("página Roda mostra as ferramentas de cada tipo", () =>
+        {
+            Config.Override(new Config { UseGpu = false });
+            var all = string.Join(" | ", WheelCustom.Samples.Select(sm => sm.sample + "=" + string.Join(",", WheelCustom.Natural(Mode.Tools, sm.sample).Select(o => o.Label))));
+            var image = WheelCustom.Natural(Mode.Tools, "x.jpg").Select(o => o.Label).ToList();
+            Require(image.Contains("Comprimir") && image.Contains("Colagem") && image.Contains("ZIP"), all);
+            var pdf = WheelCustom.Natural(Mode.Tools, "x.pdf").Select(o => o.Label).ToList();
+            Require(pdf.Contains("Juntar") && pdf.Contains("Dividir"), all);
+            Require(WheelCustom.Natural(Mode.Tools, "x.docx").Select(o => o.Label).Contains("Juntar"), all);
+        });
+        Test("Repetir refaz a última operação com os mesmos ajustes, e senha nunca é guardada", () =>
+        {
+            var config = new Config { UseGpu = false };
+            config.Last = new LastOp { Mode = "Tools", Label = "Girar", Group = "Image", Params = new() { ["giro"] = "h" } };
+            Config.Override(config);
+            var again = Catalog.For(Mode.Actions, new[] { "x.jpg" }).First();
+            Require(again.Label == "Repetir" && again.Sub == "Girar" && again.Replay, again.Label + "/" + again.Sub);
+            Require(again.Ask!(new[] { "x.jpg" })!.S("giro") == "h", "ajuste perdido");
+            Require(Catalog.For(Mode.Actions, new[] { "x.mp3" }).All(o => o.Label != "Repetir"), "Girar não vale para áudio");
+            Require(!Memory.Keeps("senha") && !Memory.Keeps("senha2") && !Memory.Keeps("nome") && Memory.Keeps("nivel"), "campos guardados");
+            Require(Memory.Secret(new[] { "senha" }), "senha");
+        });
+        Test("fatia de ferramenta guardada aparece na roda do tipo e leva os ajustes", () =>
+        {
+            var config = new Config { UseGpu = false };
+            config.ToolPresets.Add(new ToolPreset { Name = "Bem leve", Group = "Image", Tool = "Comprimir", Params = new() { ["modo"] = "nivel", ["nivel"] = "forte" } });
+            Config.Override(config);
+            var photo = Path.Combine(Paths.Data, "fatia.jpg");
+            using (var image = new ImageMagick.MagickImage(ImageMagick.MagickColors.SteelBlue, 64, 48)) image.Write(photo);
+            var tools = Catalog.For(Mode.Tools, new[] { photo });
+            Require(tools[0].Label == "Bem leve" && tools[0].Fixed && tools[0].One != null, tools[0].Label);
+            Require(tools[0].Ask!(new[] { photo })!.S("nivel") == "forte", "ajuste da fatia");
+            Require(Catalog.For(Mode.Tools, new[] { "x.pdf" }).All(o => o.Label != "Bem leve"), "fatia de imagem apareceu em PDF");
+        });
+        Test("fatia guardada com \"Outro\" entrega o número ao motor, como a janela faz", () =>
+        {
+            var config = new Config { UseGpu = false };
+            config.ToolPresets.Add(new ToolPreset { Name = "Até 7,5 MB", Group = "Pdf", Tool = "Limite", Params = new() { ["mb"] = "outro", ["outro"] = "7.5" } });
+            Config.Override(config);
+            var pdf = Path.Combine(Paths.Data, "fatia.pdf");
+            using (var document = new PdfSharp.Pdf.PdfDocument()) { document.AddPage(); document.Save(pdf); }
+            var slice = Catalog.For(Mode.Tools, new[] { pdf }).First(o => o.Label == "Até 7,5 MB");
+            Require(slice.Ask!(new[] { pdf })!.S("mb") == "7.5", "o motor receberia \"outro\" e usaria 5 MB");
+            Require(Form.TestAnswer == null, "resposta automática ficou ligada");
+        });
+        Test("imagem copiada: o que sai dela vai para Downloads, não para a pasta temporária", () =>
+        {
+            var pixels = System.Windows.Media.Imaging.BitmapSource.Create(4, 4, 96, 96, System.Windows.Media.PixelFormats.Bgr24, null, new byte[4 * 4 * 3], 12);
+            var copied = (string)Call(typeof(App), null, "SaveCopied", pixels)!;
+            Require(File.Exists(copied), "imagem copiada não foi gravada");
+            var output = Paths.Out(copied, "png");
+            Paths.ReleaseNames();
+            Require(string.Equals(Path.GetDirectoryName(output), Paths.Downloads(), StringComparison.OrdinalIgnoreCase), output);
+            Paths.TryDelete(Path.GetDirectoryName(copied)!);
+        });
+        Test("janela de configurações se refaz (idioma novo, importar) sem erro", () =>
+        {
+            Config.Override(new Config { UseGpu = false });
+            var window = new SettingsWindow();
+            Call(typeof(SettingsWindow), window, "Build");
+            Call(typeof(SettingsWindow), window, "Build");
+        });
+        Test("fatia e Repetir guardam os intervalos de páginas; a memória das janelas não", () =>
+        {
+            var values = new Dictionary<string, string> { ["modo"] = "intervalos", ["intervalos"] = "9-12", ["senha"] = "x", ["nome"] = "a" };
+            Require(Memory.Clean(values, true).TryGetValue("intervalos", out var kept) && kept == "9-12", "fatia perderia os intervalos e dividiria 1-3, 4-6");
+            Require(!Memory.Clean(values).ContainsKey("intervalos"), "intervalo de um PDF ficaria lembrado para outro");
+            Require(!Memory.Clean(values, true).ContainsKey("senha") && !Memory.Clean(values, true).ContainsKey("nome"), "senha ou nome guardados");
+        });
+        Test("Repetir não leva a ferramenta de um tipo de arquivo para outro de mesmo nome", () =>
+        {
+            var config = new Config { UseGpu = false, Last = new LastOp { Mode = "Tools", Label = "Tamanho", Group = "Image", Params = new() { ["modo"] = "largura", ["valor"] = "1000" } } };
+            Config.Override(config);
+            Require(Catalog.For(Mode.Actions, new[] { "x.jpg" }).Any(o => o.Replay), "Repetir sumiu para imagem");
+            Require(Catalog.For(Mode.Tools, new[] { "x.mp4" }).Any(o => o.Label == "Tamanho"), "vídeo deveria ter a sua ferramenta Tamanho");
+            Require(!Catalog.For(Mode.Actions, new[] { "x.mp4" }).Any(o => o.Replay), "Repetir usaria os ajustes de imagem num vídeo");
+        });
+        Test("aviso: o trabalho que acabou não tira o andamento do que continua", () =>
+        {
+            Form.Capture = _ => { };
+            try
+            {
+                var toast = new Toast();
+                Job first = new(), second = new();
+                toast.Track(first, "Primeiro…", "a.mp4"); toast.Track(second, "Segundo…", "b.mp4");
+                toast.Finish(first);
+                toast.Done("Pronto", "a.mp3", Path.Combine(Paths.Data, "a.mp3"));
+                Call(typeof(Toast), toast, "Dismiss");
+                var shown = (Job?)typeof(Toast).GetField("job", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(toast);
+                Require(ReferenceEquals(shown, second), "o segundo trabalho ficou sem Cancelar");
+                toast.Finish(second);
+                Call(typeof(Toast), toast, "Dismiss");
+                Require(((System.Collections.ICollection)typeof(Toast).GetField("running", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(toast)!).Count == 0, "trabalho encerrado ficou na lista");
+            }
+            finally { Form.Capture = null; }
+        });
+        Test("configuração presa por outro programa não é zerada", () =>
+        {
+            var path = Path.Combine(Paths.Data, "config.json");
+            var gate = typeof(Config).GetField("keepOld", BindingFlags.Static | BindingFlags.NonPublic)!;
+            File.WriteAllText(path, JsonSerializer.Serialize(new Config { ImageQuality = 70 }));
+            // Presa só por um instante: a leitura espera e consegue.
+            var brief = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            var release = Task.Run(async () => { await Task.Delay(200); brief.Dispose(); });
+            var read = (Config)Call(typeof(Config), null, "Load")!;
+            release.Wait();
+            Require(read.ImageQuality == 70, "não esperou o arquivo soltar");
+            // Presa o tempo todo: abre no padrão, mas gravar não passa por cima do arquivo que não foi lido.
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                var defaults = (Config)Call(typeof(Config), null, "Load")!;
+                Require(defaults.ImageQuality == 90 && (bool)gate.GetValue(null)!, "deveria abrir no padrão e marcar o arquivo como não lido");
+                defaults.Save();
+            }
+            Require(Config.Parse(File.ReadAllText(path)).ImageQuality == 70, "a configuração antiga foi sobrescrita pelos padrões");
+            // Solta: a próxima gravação guarda antes a cópia do que não tinha sido lido.
+            new Config { ImageQuality = 95 }.Save();
+            Require(Config.Parse(File.ReadAllText(Path.Combine(Paths.Data, "config-ilegivel.json"))).ImageQuality == 70, "sem cópia da configuração antiga");
+            Require(!(bool)gate.GetValue(null)!, "a trava não saiu");
+            File.Delete(path); File.Delete(Path.Combine(Paths.Data, "config-ilegivel.json"));
+            Config.Override(new Config { UseGpu = false });
+        });
+        Test("cópia automática das configurações: uma por dia, três guardadas, e recupera arquivo estragado", () =>
+        {
+            var path = Path.Combine(Paths.Data, "config.json");
+            var day = typeof(Config).GetField("copiedDay", BindingFlags.Static | BindingFlags.NonPublic)!;
+            if (Directory.Exists(Config.CopiesDir)) Directory.Delete(Config.CopiesDir, true);
+            Directory.CreateDirectory(Config.CopiesDir);
+            foreach (var old in new[] { "2020-01-01", "2020-01-02", "2020-01-03" }) File.WriteAllText(Path.Combine(Config.CopiesDir, $"config-{old}.json"), "{}");
+            File.WriteAllText(path, JsonSerializer.Serialize(new Config { ImageQuality = 70 }));
+            day.SetValue(null, "");
+            new Config { ImageQuality = 95 }.Save();
+            new Config { ImageQuality = 80 }.Save();
+            var copies = Config.Copies();
+            Require(copies.Length == 3, "deveria guardar três cópias: " + copies.Length);
+            Require(Path.GetFileName(copies[0]) == $"config-{DateTime.Now:yyyy-MM-dd}.json", copies[0]);
+            Require(Config.Parse(File.ReadAllText(copies[0])).ImageQuality == 70, "a cópia do dia não é a de antes da primeira mudança");
+            Require(!File.Exists(Path.Combine(Config.CopiesDir, "config-2020-01-01.json")), "a cópia mais velha deveria sair");
+            File.WriteAllText(path, "{ isto não é json");
+            Require(((Config)Call(typeof(Config), null, "Load")!).ImageQuality == 70, "arquivo estragado deveria voltar da cópia");
+            File.Delete(path); File.Delete(Path.Combine(Paths.Data, "config-ilegivel.json")); Directory.Delete(Config.CopiesDir, true);
+            Config.Override(new Config { UseGpu = false });
+        });
+        Test("pasta própria por tipo de arquivo novo", () =>
+        {
+            var pdfs = Path.Combine(Paths.Data, "so-pdf"); Directory.CreateDirectory(pdfs);
+            var from = Path.Combine(Paths.Data, "origem"); Directory.CreateDirectory(from);
+            var config = new Config { UseGpu = false }; config.OutputDirs["Pdf"] = pdfs;
+            Config.Override(config);
+            var doc = Path.Combine(from, "contrato.docx"); File.WriteAllText(doc, "x");
+            var a = Paths.Out(doc, "pdf"); var b = Paths.Out(Path.Combine(from, "foto.jpg"), "png");
+            Paths.ReleaseNames();
+            Require(Path.GetDirectoryName(a) == pdfs, "PDF novo fora da pasta dos PDFs: " + a);
+            Require(Path.GetDirectoryName(b) != pdfs, "imagem foi parar na pasta dos PDFs");
+            Config.Override(new Config { UseGpu = false });
+        });
+        Test("novo no lugar do original: troca só o mesmo tipo, na mesma pasta", () =>
+        {
+            var dir = Path.Combine(Paths.Data, "trocar"); if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            var bin = Path.Combine(dir, "lixeira"); Directory.CreateDirectory(bin);
+            string Make(string name) { var f = Path.Combine(dir, name); File.WriteAllText(f, name); return f; }
+            var photo = Make("foto.png"); var small = Make("foto (comprimido).jpg");
+            var video = Make("aula.mp4"); var sound = Make("aula.mp3");
+            var other = Make("b.jpg"); var away = Path.Combine(bin, "b.png"); File.WriteAllText(away, "b.png");
+            var recycle = App.Recycle; var hasBin = App.HasRecycleBin;
+            App.Recycle = f => { File.Move(f, Path.Combine(bin, "foi-" + Path.GetFileName(f))); return true; };
+            try
+            {
+                // Sem Lixeira (pendrive, rede) nada é trocado.
+                App.HasRecycleBin = _ => false;
+                Require(!App.Replace(new[] { photo }, new[] { photo }, new List<(string, string)> { (photo, small) }, new List<string> { small }) && File.Exists(photo), "sem Lixeira o original seria apagado de vez");
+                App.HasRecycleBin = _ => true;
+                var inputs = new[] { photo, video, other };
+                var outputs = new List<string> { small, sound, away };
+                var pairs = new List<(string, string)> { (photo, small), (video, sound), (other, away) };
+                Require(App.Replace(inputs, inputs, pairs, outputs), "nada foi trocado");
+                Require(!File.Exists(photo) && File.Exists(Path.Combine(bin, "foi-foto.png")), "o original da imagem deveria ir para a Lixeira");
+                Require(outputs[0] == Path.Combine(dir, "foto.jpg") && File.ReadAllText(outputs[0]) == "foto (comprimido).jpg", "o novo deveria ficar com o nome do original: " + outputs[0]);
+                Require(File.Exists(video) && File.Exists(sound), "vídeo que virou MP3 perdeu o original");
+                Require(File.Exists(other), "resultado em outra pasta apagou o original");
+            }
+            finally { App.Recycle = recycle; App.HasRecycleBin = hasBin; }
+            Require(App.Sizes(new[] { video }, new List<string> { sound }).Contains("→"), "sem tamanhos de antes e depois");
+            Require(App.Sizes(new[] { video, other }, new List<string> { sound, Path.Combine(dir, "nao-existe") }) == "", "tamanho com arquivo que não existe");
+        });
+        Test("só as ferramentas que devolvem o arquivo inteiro podem trocar o original", () =>
+        {
+            Config.Override(new Config { UseGpu = false });
+            var tools = Catalog.For(Mode.Tools, new[] { "x.mp4" });
+            Require(tools.First(o => o.Label == "Comprimir").Whole, "Comprimir deveria poder trocar");
+            Require(tools.Where(o => o.Label is "Cortar" or "Dividir" or "Quadro" or "Áudio").All(o => !o.Whole), "ferramenta que tira um pedaço trocaria o original");
+            Require(Catalog.For(Mode.Convert, new[] { "x.jpg" }).All(o => o.Whole), "conversão");
+        });
+        Test("Repetir não leva ajuste de seleção misturada para outro tipo", () =>
+        {
+            Config.Override(new Config { UseGpu = false, Last = new LastOp { Mode = "Tools", Label = "Tamanho", Group = "", Params = new() { ["largura"] = "1000" } } });
+            Require(!Catalog.For(Mode.Actions, new[] { "x.mp4" }).Any(o => o.Replay), "ajuste de imagem iria para o vídeo");
+        });
+        Test("pasta de páginas segue a pasta própria do tipo, e a pasta pedida na chamada vence", () =>
+        {
+            var images = Path.Combine(Paths.Data, "so-imagem"); Directory.CreateDirectory(images);
+            var from = Path.Combine(Paths.Data, "origem2"); Directory.CreateDirectory(from);
+            var config = new Config { UseGpu = false }; config.OutputDirs["Image"] = images;
+            Config.Override(config);
+            var folder = Paths.OutDir(Path.Combine(from, "doc.pdf"), "páginas", "png");
+            Paths.ReleaseNames();
+            Require(Path.GetDirectoryName(folder) == images, "pasta de páginas fora da pasta das imagens: " + folder);
+            Config.Override(new Config { UseGpu = false });
+        });
+        Test("fatia Repetir some quando desligada", () =>
+        {
+            var config = new Config { UseGpu = false, Last = new LastOp { Mode = "Convert", Label = "PNG", Group = "Image" } };
+            Config.Override(config);
+            Require(Catalog.For(Mode.Actions, new[] { "x.jpg" }).Any(o => o.Replay), "Repetir deveria aparecer");
+            config.RepeatSlice = false;
+            Require(!Catalog.For(Mode.Actions, new[] { "x.jpg" }).Any(o => o.Replay), "Repetir apareceu desligada");
+            Config.Override(new Config { UseGpu = false });
+        });
+        Test("Conversões recentes: só desfaz o que foi criado e continua igual, com o original no lugar", () =>
+        {
+            var dir = Path.Combine(Paths.Data, "desfazer"); Directory.CreateDirectory(dir);
+            var input = Path.Combine(dir, "a.jpg"); var output = Path.Combine(dir, "a.png");
+            File.WriteAllText(input, "a"); File.WriteAllText(output, "b");
+            var recent = new Recent { When = DateTime.Now, Op = "PNG", Inputs = new[] { input }, Outputs = new[] { output }, Sizes = new[] { 1L } };
+            Require(HistoryWindow.CanUndo(recent), "deveria dar para desfazer");
+            Require(!HistoryWindow.CanUndo(new Recent { When = DateTime.Now, Op = "PNG", Inputs = new[] { input }, Outputs = new[] { output }, Sizes = new[] { 99L } }), "outro arquivo no lugar do criado seria apagado");
+            Require(!HistoryWindow.CanUndo(new Recent { When = DateTime.Now, Op = "PNG", Inputs = new[] { input }, Outputs = new[] { output } }), "registro antigo, sem tamanho anotado");
+            Require(!HistoryWindow.CanUndo(new Recent { When = DateTime.Now.AddHours(-1), Op = "PNG", Inputs = new[] { input }, Outputs = new[] { output }, Sizes = new[] { 1L } }), "arquivo mexido depois seria apagado");
+            Require(!HistoryWindow.CanUndo(new Recent { When = DateTime.Now, Op = "Editar", Inputs = new[] { input }, Outputs = new[] { input }, Sizes = new[] { 1L } }), "edição no lugar apagaria o original");
+            var folder = Path.Combine(dir, "paginas"); Directory.CreateDirectory(folder); File.WriteAllText(Path.Combine(folder, "1.png"), "p");
+            var pages = new Recent { When = DateTime.Now, Op = "PNG", Inputs = new[] { input }, Outputs = new[] { folder }, Sizes = new[] { -1L } };
+            Require(HistoryWindow.CanUndo(pages), "pasta criada deveria dar para desfazer");
+            pages.When = DateTime.Now.AddMinutes(-10);
+            Require(!HistoryWindow.CanUndo(pages), "pasta com arquivo posto depois seria apagada inteira");
+            File.Delete(input);
+            Require(!HistoryWindow.CanUndo(recent), "sem o original, o novo é o único que sobrou");
+        });
+        Test("prévia do Comprimir: tamanho e as duas imagens, sem deixar arquivo", () =>
+        {
+            var dir = Path.Combine(Paths.Data, "previa"); if (Directory.Exists(dir)) Directory.Delete(dir, true); Directory.CreateDirectory(dir);
+            var photo = Path.Combine(dir, "foto.jpg");
+            using (var image = new ImageMagick.MagickImage("plasma:fractal", new ImageMagick.MagickReadSettings { Width = 900, Height = 700 })) { image.Quality = 98; image.Write(photo); }
+            var made = Images.Trial(photo, new P { ["modo"] = "nivel", ["nivel"] = "forte" }, true)!;
+            Require(made.Size > 0 && made.Size < new FileInfo(photo).Length, "previsão sem redução: " + made.Size);
+            var before = (System.Windows.Media.Imaging.BitmapSource)made.Before!; var after = (System.Windows.Media.Imaging.BitmapSource)made.After!;
+            Require(before.PixelWidth == 192 && before.PixelHeight == 140 && after.PixelWidth == 192, $"trecho {before.PixelWidth}x{before.PixelHeight} / {after.PixelWidth}");
+            var half = Images.Trial(photo, new P { ["modo"] = "pct", ["pct"] = "50" }, false)!;
+            Require(half.Size <= new FileInfo(photo).Length / 2 && half.Before == null, "previsão por porcentagem: " + half.Size);
+            Require(Directory.GetFiles(dir).Length == 1, "a previsão deixou arquivo ao lado da foto");
+            Require(Dialogs.TrialAll(new[] { photo, photo }, new P { ["nivel"] = "forte" }, false)!.Size == made.Size * 2, "soma de várias imagens");
+        });
+        Test("renomear que falha no meio devolve todos os nomes", () =>
+        {
+            var dir = Path.Combine(Paths.Data, "renomear"); if (Directory.Exists(dir)) Directory.Delete(dir, true); Directory.CreateDirectory(dir);
+            string At(string name) => Path.Combine(dir, name);
+            File.WriteAllText(At("2.txt"), "era 2"); File.WriteAllText(At("1.txt"), "era 1"); File.WriteAllText(At("x.txt"), "era x"); File.WriteAllText(At("3.txt"), "de outro programa");
+            try { Actions.Apply(new List<(string, string)> { (At("2.txt"), At("1.txt")), (At("1.txt"), At("2.txt")), (At("x.txt"), At("3.txt")) }); throw new InvalidOperationException("deveria ter falhado"); }
+            catch (Exception ex) when (ex is not InvalidOperationException) { }
+            Require(File.ReadAllText(At("2.txt")) == "era 2" && File.ReadAllText(At("1.txt")) == "era 1" && File.ReadAllText(At("x.txt")) == "era x", "os conteúdos ficaram trocados");
+            Require(Directory.GetFiles(dir).Length == 4, "sobrou arquivo provisório");
+        });
+        Test("pasta monitorada: a varredura dos antigos só termina quando todos foram feitos", () =>
+        {
+            Config.Override(new Config { UseGpu = false });
+            var dir = Path.Combine(Paths.Data, "vigiada"); if (Directory.Exists(dir)) Directory.Delete(dir, true); Directory.CreateDirectory(dir);
+            for (int n = 1; n <= 3; n++) using (var image = new ImageMagick.MagickImage(ImageMagick.MagickColors.SteelBlue, 40, 30)) image.Write(Path.Combine(dir, $"antiga{n}.jpg"));
+            using var watcher = new FolderWatcher(new WatchFolder { Folder = dir, Target = "PNG" }, (_, _, _) => { });
+            var scan = watcher.ScanExisting();
+            Require(scan.Wait(60000) && scan.Result, "a varredura não terminou");
+            // Ao lado dos originais; ou em Downloads, quando a pasta de teste fica dentro da pasta temporária do Windows.
+            int made = Directory.GetFiles(dir, "antiga*.png").Length + (Directory.Exists(Paths.Downloads()) ? Directory.GetFiles(Paths.Downloads(), "antiga*.png").Length : 0);
+            Require(made == 3, "terminou sem converter todos: " + made);
+        });
+        Test("roda perto da borda encosta na borda; no meio fica centrada", () =>
+        {
+            var wheel = new WheelWindow(Catalog.For, (_, _) => { });
+            var handle = new System.Windows.Interop.WindowInteropHelper(wheel).EnsureHandle();
+            try
+            {
+                var area = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
+                var corner = new Native.POINT { X = area.Left + 5, Y = area.Top + 5 };
+                Require((bool)Call(typeof(WheelWindow), wheel, "Place", corner, true)!, "no canto deveria sair do centro do mouse");
+                Native.GetWindowRect(handle, out var r);
+                int size = r.Right - r.Left, slack = (int)(30 * Native.ScaleAt(corner)) + 1;
+                Require(r.Left >= area.Left - slack && r.Top >= area.Top - slack, $"a roda saiu da tela: {r.Left},{r.Top}");
+                var middle = new Native.POINT { X = area.Left + area.Width / 2, Y = area.Top + area.Height / 2 };
+                Require(!(bool)Call(typeof(WheelWindow), wheel, "Place", middle, true)!, "no meio da tela deveria ficar centrada");
+                Native.GetWindowRect(handle, out r);
+                Require(Math.Abs((r.Left + r.Right) / 2 - middle.X) <= 1, "fora do centro");
+            }
+            finally { wheel.Close(); }
+        });
+        Test("\"não perguntar de novo\" não fica lembrado", () =>
+        {
+            Require(!Memory.Keeps("nao_perguntar"), "a caixa voltaria marcada ao religar a pergunta");
+        });
+        Test("mais usadas primeiro reordena só quando ligado", () =>
+        {
+            var config = new Config { UseGpu = false };
+            config.WheelUse["Tools:Image|Girar"] = 5; config.WheelUse["Tools:Image|Tamanho"] = 2;
+            Config.Override(config);
+            Require(Catalog.For(Mode.Tools, new[] { "x.jpg" })[0].Label == "Comprimir", "desligado deveria manter a ordem");
+            config.WheelByUse = true;
+            var byUse = Catalog.For(Mode.Tools, new[] { "x.jpg" }).Select(o => o.Label).ToList();
+            Require(byUse[0] == "Girar" && byUse[1] == "Tamanho" && byUse[2] == "Comprimir", string.Join(",", byUse));
+        });
+        Test("exportar e importar configurações devolve tudo e recusa arquivo estranho", () =>
+        {
+            var config = new Config { UseGpu = false, ImageQuality = 80, ConvertKey = 0x31, WheelByUse = true };
+            config.ToolPresets.Add(new ToolPreset { Name = "Bem leve", Group = "Image", Tool = "Comprimir", Params = new() { ["nivel"] = "forte", ["senha"] = "x" } });
+            var back = Config.Parse(JsonSerializer.Serialize(config));
+            Require(back.ImageQuality == 80 && back.ConvertKey == 0x31 && back.WheelByUse && back.ToolPresets.Single().Params["nivel"] == "forte", "valores");
+            Require(!back.ToolPresets.Single().Params.ContainsKey("senha"), "senha não pode vir de arquivo");
+            var clash = Config.Parse("{\"OpenKey\":32,\"ConvertKey\":160,\"ToolsKey\":160,\"ActionsKey\":164}");
+            Require(clash.ToolsKey == 0xA2, "teclas repetidas deveriam voltar ao padrão");
+            bool refused = false;
+            try { SettingsWindow.Import("[1,2]"); } catch { refused = true; }
+            Require(refused, "aceitou arquivo que não é configuração");
+        });
+        Test("roda pelo teclado: digitar leva à fatia, em qualquer lado", () =>
+        {
+            Config.Override(new Config { UseGpu = false });
+            var wheel = new WheelWindow(Catalog.For, (_, _) => { });
+            try
+            {
+                wheel.ArmKeyboard(Mode.Convert, new[] { "x.jpg" }, new Native.POINT { X = -4000, Y = -4000 });
+                var all = Catalog.For(Mode.Convert, new[] { "x.jpg" }).Select(o => o.Label).ToList();
+                string Selected()
+                {
+                    int sel = (int)typeof(WheelWindow).GetField("sel", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(wheel)!;
+                    int face = (int)typeof(WheelWindow).GetField("face", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(wheel)!;
+                    return sel < 0 ? "" : all[face * WheelWindow.PerFace + sel];
+                }
+                wheel.Type('P'); wheel.Type('D');
+                Require(Selected() == "PDF", "PD levou a " + Selected());
+                var last = all.Last();
+                System.Threading.Thread.Sleep(950);
+                foreach (var ch in last.ToUpperInvariant().Where(char.IsLetterOrDigit)) wheel.Type(ch);
+                Require(Selected() == last || all.First(l => l.ToUpperInvariant().StartsWith(new string(last.ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray()))) == Selected(), last + " levou a " + Selected());
+            }
+            finally { wheel.Disarm(); wheel.Close(); }
+        });
+        Test("configuração já gravada é lida ao abrir o programa (não cai nos padrões)", () =>
+        {
+            // Num processo novo, como na vida real: a leitura acontece enquanto os campos estáticos ainda estão nascendo.
+            var data = Path.Combine(Path.GetTempPath(), "mexerica-config-" + Guid.NewGuid().ToString("N")[..8]);
+            try
+            {
+                Directory.CreateDirectory(data);
+                var info = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
+                info.ArgumentList.Add("opcoes"); info.ArgumentList.Add(Path.Combine(data, "x.jpg"));
+                info.Environment["MEXERICA_TESTE_DADOS"] = data;
+                info.Environment.Remove("MEXERICA_TESTE_APP");
+                File.WriteAllText(Path.Combine(data, "x.jpg"), "");
+                var folder = data;
+                var config = new Config { ImageQuality = 77 };
+                config.WheelHidden["Convert:Image"] = new() { "WEBP" };
+                File.WriteAllText(Path.Combine(folder!, "config.json"), JsonSerializer.Serialize(config));
+                using (var second = System.Diagnostics.Process.Start(info)!) Require(second.WaitForExit(60000), "o programa não terminou");
+                Require(!File.Exists(Path.Combine(folder!, "config-ilegivel.json")), "a configuração gravada não foi lida");
+                var log = Path.Combine(folder!, "log.txt");
+                Require(!File.Exists(log) || !File.ReadAllText(log).Contains("config:"), "erro ao ler a configuração");
+            }
+            finally { try { Directory.Delete(data, true); } catch { } }
+        });
+        Test("som de término é um WAV curto e baixo", () =>
+        {
+            var wave = (byte[])typeof(Chime).GetMethod("Make", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, null)!;
+            Require(Encoding.ASCII.GetString(wave, 0, 4) == "RIFF" && wave.Length < 60000, "formato");
+            int peak = 0;
+            for (int i = 44; i + 1 < wave.Length; i += 2) peak = Math.Max(peak, Math.Abs((int)BitConverter.ToInt16(wave, i)));
+            Require(peak > 500 && peak < short.MaxValue * 0.15, "volume de pico " + peak);
+        });
+        Test("janela de ajuste lembra o último valor só dentro do contexto", () =>
+        {
+            var config = new Config { UseGpu = false };
+            config.FormMemory["Tools:Image:Girar"] = new() { ["giro"] = "h", ["nome"] = "x" };
+            Config.Override(config);
+            var answer = Form.TestAnswer; Form.TestAnswer = null;
+            try
+            {
+                Form.Context = (Mode.Tools, "Girar", "Image");
+                var remembered = new Form("Girar", new[] { "x.jpg" }).Choice("giro", "Giro", new[] { ("90", "90"), ("h", "Espelhar") }, "90").Text("nome", "Nome", "padrão");
+                Require(remembered.Values.S("giro") == "h" && remembered.Values.S("nome") == "padrão", remembered.Values.S("giro") + "/" + remembered.Values.S("nome"));
+                Form.Context = null;
+                Require(new Form("Girar", new[] { "x.jpg" }).Choice("giro", "Giro", new[] { ("90", "90"), ("h", "Espelhar") }, "90").Values.S("giro") == "90", "sem contexto vale o padrão");
+            }
+            finally { Form.Context = null; Form.TestAnswer = answer; }
+        });
+        Config.Override(saved);
         Test("trocar tipo da predefinição usa tamanho mostrado", () =>
         {
             var window = new PresetWindow(null);
@@ -462,7 +896,7 @@ static class AppRegression
         });
         return (url, done);
     }
-    static IEnumerable<DependencyObject> Logical(DependencyObject root)
+    internal static IEnumerable<DependencyObject> Logical(DependencyObject root)
     {
         yield return root;
         foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())

@@ -67,8 +67,9 @@ static class Cli
       Lista as conversões, ferramentas e ações que valem para esses arquivos.
   mexerica ajuda ""<nome>"" <arquivos...>
       Mostra os ajustes (--p chave=valor) de uma ferramenta ou ação, com os valores padrão.
-  mexerica converter <arquivos...> --para <formato> [-o pasta] [--qualidade 1-100]
+  mexerica converter <arquivos...> --para <formato> [-o pasta] [--qualidade 1-100] [--motor auto|office|libreoffice]
       Converte cada arquivo (curingas valem: *.heic). Ex.: mexerica converter *.png --para webp --qualidade 80
+      Com --p juntar=1 [--p nome=...], junta tudo num arquivo só (PDF, áudio ou vídeo).
   mexerica ferramenta ""<nome>"" <arquivos...> [--p chave=valor ...] [-o pasta]
       Aplica uma ferramenta da roda com os mesmos padrões da janela de ajuste.
       Ex.: mexerica ferramenta Dividir contrato.pdf --p modo=intervalos --p ""intervalos=1-3, 4-6"" --p saida=zip
@@ -107,6 +108,8 @@ Código de saída: 0 = tudo certo, 1 = algum arquivo falhou, 2 = erro nos parâm
         Check("qpdf", Qpdf.Ok, "organizar, dividir ou juntar PDF");
         Check("ExifTool", Meta.Ok, "ver ou editar metadados");
         Check("Remover fundo (isnet-general-use)", Bg.Ok, "remover fundo de foto", critico: false);
+        foreach (var app in MsOffice.All)
+            Check("Microsoft " + app.Name, app.Installed, "converter com a paginação do próprio Office (sem ele, o LibreOffice converte)", critico: false);
         Check("LibreOffice", Office.Ok, "converter documentos com mais fidelidade (sem ele o Mexerica converte por conta própria)", critico: false);
 
         var enc = Hw.Encoder;
@@ -163,8 +166,14 @@ Código de saída: 0 = tudo certo, 1 = algum arquivo falhou, 2 = erro nos parâm
             o = Path.GetFullPath(o);
             Directory.CreateDirectory(o);
             c.OutputDir = o;
+            c.OutputDirs.Clear(); // a pasta pedida na chamada vale mais que as pastas por tipo das configurações
         }
         if (opts.TryGetValue("qualidade", out var q) && int.TryParse(q, out var qi)) c.ImageQuality = Math.Clamp(qi, 1, 100);
+        if (opts.TryGetValue("motor", out var m))
+        {
+            m = m.ToLowerInvariant();
+            c.OfficeEngine = m is "auto" or "office" or "libreoffice" ? m : throw new Exception("O motor é auto, office ou libreoffice");
+        }
         Config.Override(c);
     }
 
@@ -176,8 +185,26 @@ Código de saída: 0 = tudo certo, 1 = algum arquivo falhou, 2 = erro nos parâm
     {
         var (files, opts, p) = Parse(a);
         if (files.Count == 0 || !opts.TryGetValue("para", out var to)) { Help(); return 2; }
+        if (p.Remove("motor", out var motor)) opts["motor"] = motor;
         ApplyOptions(opts);
         int fails = 0;
+        // --p juntar=1: converte e junta tudo num arquivo só (PDF, áudio ou vídeo), como a pergunta da roda.
+        if (files.Count > 1 && p.B("juntar"))
+        {
+            var fs = files.ToArray();
+            if (Find(Mode.Convert, fs, to.TrimStart('.')) is not { All: not null, One: not null } merge)
+            { Out.WriteLine($"✗ Esses arquivos não se juntam em {to.ToUpperInvariant()}"); return 2; }
+            var pm = Prepare(merge, fs, p, out var merr);
+            if (pm == null) { Out.WriteLine("✗ " + merr); return 2; }
+            return RunOne(merge, fs, pm) > 0 ? 1 : 0;
+        }
+        // Só documentos, só planilhas ou só apresentações para o mesmo formato: um lote, num Office ou LibreOffice só.
+        if (files.Count > 1 && files.Select(Catalog.KindOf).Distinct().ToList() is [Kind.Doc or Kind.Sheet or Kind.Slides]
+            && files.All(f => File.Exists(f)
+                && !string.Equals(Path.GetExtension(f).TrimStart('.'), to.TrimStart('.'), StringComparison.OrdinalIgnoreCase))
+            && Find(Mode.Convert, files.ToArray(), to.TrimStart('.')) is { One: not null, Ui: null } all
+            && Prepare(all, files.ToArray(), p, out _) is { } pAll)
+            return RunOne(all, files.ToArray(), pAll) > 0 ? 1 : 0;
         // Arquivos de tipos diferentes: cada um com a sua própria roda.
         foreach (var f in files)
         {
@@ -385,8 +412,8 @@ Código de saída: 0 = tudo certo, 1 = algum arquivo falhou, 2 = erro nos parâm
         var errors = new List<string>();
         try
         {
-            if (op.All != null) { var r = op.All(files, p).GetAwaiter().GetResult(); if (r != null) outputs.Add(r); }
-            else App.EachPublic(op, files, p, job, outputs, errors).GetAwaiter().GetResult();
+            if (op.All != null && (op.One == null || p.B("juntar"))) { var r = op.All(files, p).GetAwaiter().GetResult(); if (r != null) outputs.Add(r); }
+            else if (App.EachPublic(op, files, p, job, outputs, errors).GetAwaiter().GetResult()) throw new OperationCanceledException();
         }
         catch (OperationCanceledException) { Out.WriteLine("Cancelado."); return 1; }
         catch (Exception ex) { errors.Add(App.Friendly(ex)); }

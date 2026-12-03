@@ -32,7 +32,7 @@ sealed class WheelWindow : Window
     List<Op> ops = new();      // as fatias do lado que está à mostra
     List<Op> allOps = new();   // tudo o que vale para estes arquivos
     int face;                  // lado da roda (cada lado tem até PerFace fatias)
-    const int PerFace = 12;
+    internal const int PerFace = 12;
     int sel = -1;
     bool keySel;      // escolha feita pelas setas: vale até o mouse andar de verdade
     bool downloading; // arrasto do navegador: baixando o arquivo antes de mostrar as opções
@@ -57,29 +57,35 @@ sealed class WheelWindow : Window
     }
     readonly System.Windows.Threading.DispatcherTimer noFiles = new() { Interval = TimeSpan.FromMilliseconds(1200) };
 
-    static readonly Dictionary<Mode, Color> accent = new()
+    internal static readonly Dictionary<Mode, Color> accent = new()
     {
         [Mode.Convert] = Color.FromRgb(0xFF, 0x8A, 0x1F),
         [Mode.Tools] = Color.FromRgb(0x3A, 0xA8, 0xFF),
         [Mode.Actions] = Color.FromRgb(0x3C, 0xCB, 0x7F),
     };
-    static readonly Dictionary<Mode, string> names = new() { [Mode.Convert] = "Converter", [Mode.Tools] = "Ferramentas", [Mode.Actions] = "Ações" };
+    internal static readonly Dictionary<Mode, string> names = new() { [Mode.Convert] = "Converter", [Mode.Tools] = "Ferramentas", [Mode.Actions] = "Ações" };
 
     // Cores da roda: escura ou clara, com a opacidade escolhida nas configurações.
     Brush segFill = Brushes.Black, segStroke = Brushes.Gray, dim = Brushes.Gray, fg = Brushes.White;
     readonly Ellipse centerDisc;
     readonly Border hintBox;
 
-    void ApplyTheme()
+    /// Cores da roda conforme o tema e a opacidade escolhidos (a roda de personalizar usa as mesmas).
+    internal static (Brush fill, Brush stroke, Brush dim, Brush fg) Palette()
     {
         var c = Config.Now;
         bool light = c.WheelTheme == "claro" || (c.WheelTheme == "sistema" && Native.AppsUseLightTheme());
         // Escala que se nota a olho: "Um pouco transparente" (80) deixa ver bem o que está atrás.
         byte a = c.WheelOpacity switch { >= 100 => 255, >= 93 => 225, >= 80 => 165, _ => 110 };
-        segFill = Frozen(new SolidColorBrush(light ? Color.FromArgb(a, 246, 246, 249) : Color.FromArgb(a, 30, 30, 35)));
-        segStroke = Frozen(new SolidColorBrush(light ? Color.FromArgb(90, 0, 0, 0) : Color.FromArgb(70, 255, 255, 255)));
-        dim = Frozen(new SolidColorBrush(light ? Color.FromArgb(180, 20, 20, 25) : Color.FromArgb(170, 255, 255, 255)));
-        fg = light ? Frozen(new SolidColorBrush(Color.FromRgb(20, 20, 25))) : Brushes.White;
+        return (Frozen(new SolidColorBrush(light ? Color.FromArgb(a, 246, 246, 249) : Color.FromArgb(a, 30, 30, 35))),
+            Frozen(new SolidColorBrush(light ? Color.FromArgb(90, 0, 0, 0) : Color.FromArgb(70, 255, 255, 255))),
+            Frozen(new SolidColorBrush(light ? Color.FromArgb(180, 20, 20, 25) : Color.FromArgb(170, 255, 255, 255))),
+            light ? Frozen(new SolidColorBrush(Color.FromRgb(20, 20, 25))) : Brushes.White);
+    }
+
+    void ApplyTheme()
+    {
+        (segFill, segStroke, dim, fg) = Palette();
         centerDisc.Fill = segFill; centerDisc.Stroke = segStroke;
         hintBox.Background = segFill; hint.Foreground = fg; subtitle.Foreground = dim;
     }
@@ -157,7 +163,7 @@ sealed class WheelWindow : Window
         visual.Opacity = 0;
         Show();
         Native.GetCursorPos(out var p);
-        Place(p);
+        resting = Place(p, keepOnScreen: true); restAt = null;
         Dispatcher.BeginInvoke(Native.NudgeMouse, System.Windows.Threading.DispatcherPriority.Background);
         noFiles.Stop(); noFiles.Start();
     }
@@ -165,20 +171,39 @@ sealed class WheelWindow : Window
     /// Abre pelo teclado com os arquivos já conhecidos.
     public void ArmKeyboard(Mode m, string[] fs, Native.POINT at)
     {
-        mode = m; files = fs; sel = -1; IsArmed = true; IsKeyboard = true; keySel = false; lastPick = new Point(-100, -100);
+        mode = m; files = fs; sel = -1; IsArmed = true; IsKeyboard = true; keySel = false; lastPick = new Point(-100, -100); resting = false;
         hint.Text = Hint();
         Show();
-        Place(at);
+        Place(at, keepOnScreen: true);
         Rebuild();
         if (ops.Count > 0) { sel = 0; Paint(); }
         Appear();
     }
 
-    void Place(Native.POINT p)
+    // Roda que encostou na borda nasce com uma fatia debaixo do arquivo arrastado: ela só passa a valer depois que
+    // o mouse andar, para que soltar sem mexer não faça nada (como quando a roda nasce centrada no mouse).
+    bool resting;
+    Point? restAt;
+
+    /// Devolve true se a roda teve de sair do centro do mouse para caber na tela.
+    bool Place(Native.POINT p, bool keepOnScreen = false)
     {
-        var size = (int)Math.Round(D * Native.ScaleAt(p));
-        Native.SetWindowPos(new WindowInteropHelper(this).Handle, Native.HWND_TOPMOST, p.X - size / 2, p.Y - size / 2, size, size,
+        double scale = Native.ScaleAt(p);
+        var size = (int)Math.Round(D * scale);
+        int x = p.X - size / 2, y = p.Y - size / 2;
+        // Perto da borda da tela a roda encosta na borda em vez de sair por ela.
+        // (A película em volta das fatias, que não se vê, pode sair: as fatias vão até 245 de 280.)
+        int x0 = x, y0 = y;
+        if (keepOnScreen)
+        {
+            var area = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(p.X, p.Y)).WorkingArea;
+            int slack = (int)((D / 2 - 250) * scale);
+            if (area.Width >= size - 2 * slack) x = Math.Clamp(x, area.Left - slack, area.Right - size + slack);
+            if (area.Height >= size - slack) y = Math.Clamp(y, area.Top - slack, area.Bottom - size);
+        }
+        Native.SetWindowPos(new WindowInteropHelper(this).Handle, Native.HWND_TOPMOST, x, y, size, size,
             Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+        return x != x0 || y != y0;
     }
 
     void Appear()
@@ -223,6 +248,33 @@ sealed class WheelWindow : Window
         face = ((face + d) % Faces + Faces) % Faces;
         Layout();
         if (IsKeyboard && ops.Count > 0) { sel = 0; Paint(); }
+    }
+
+    string typed = "";
+    DateTime typedAt;
+
+    /// Digitar o começo do nome leva à fatia, em qualquer lado da roda. Uma pausa recomeça a busca.
+    public void Type(char c)
+    {
+        if (allOps.Count == 0) return;
+        if ((DateTime.Now - typedAt).TotalMilliseconds > 900) typed = "";
+        typedAt = DateTime.Now;
+        typed += c;
+        static string Plain(string s) => new string(s.Normalize(System.Text.NormalizationForm.FormD).Where(ch => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch) != System.Globalization.UnicodeCategory.NonSpacingMark).ToArray()).ToUpperInvariant();
+        int Find(string text) => allOps.FindIndex(o => Plain(Tr.T(o.Label)).StartsWith(text, StringComparison.Ordinal));
+        int at = Find(typed);
+        // A mesma letra de novo passa para a próxima fatia que começa com ela.
+        if (at < 0 || (typed.Length > 1 && typed.All(ch => ch == typed[0])))
+        {
+            string one = c.ToString();
+            int from = face * PerFace + sel;
+            int next = Enumerable.Range(1, allOps.Count).Select(i => (from + i + allOps.Count) % allOps.Count).Where(i => Plain(Tr.T(allOps[i].Label)).StartsWith(one, StringComparison.Ordinal)).DefaultIfEmpty(-1).First();
+            if (at < 0 || next >= 0) { at = next; if (at >= 0 && Find(typed) < 0) typed = one; }
+        }
+        if (at < 0) return;
+        if (at / PerFace != face) { face = at / PerFace; Layout(); }
+        sel = at % PerFace; keySel = true;
+        Paint();
     }
 
     /// Setas: anda pela roda no sentido do relógio (direita/baixo) ou ao contrário.
@@ -310,6 +362,12 @@ sealed class WheelWindow : Window
     {
         // O Windows repete DragOver mesmo com o mouse parado: só troca a escolha das setas se o mouse andar.
         if (keySel && (p - lastPick).Length < 6) return sel;
+        if (resting)
+        {
+            restAt ??= p;
+            if ((p - restAt.Value).Length < 8) return sel;
+            resting = false;
+        }
         keySel = false;
         lastPick = p;
         double dx = p.X - D / 2, dy = p.Y - D / 2;
@@ -399,7 +457,7 @@ sealed class WheelWindow : Window
         }
     }
 
-    static Geometry Segment(double cx, double cy, double r1, double r2, double a0, double a1)
+    internal static Geometry Segment(double cx, double cy, double r1, double r2, double a0, double a1)
     {
         Point P(double r, double a) => new(cx + r * Math.Cos(a * Math.PI / 180), cy + r * Math.Sin(a * Math.PI / 180));
         bool large = a1 - a0 > 180;

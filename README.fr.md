@@ -80,15 +80,21 @@ Les Paramètres s'ouvrent par un double clic sur l'icône de Mexerica près de l
 
 | Fonction | À quoi elle sert | Où la trouver |
 |---|---|---|
-| **Dossiers surveillés** | Tout ce qui arrive dans un dossier est converti tout seul. Ex. : chaque photo HEIC qui arrive dans Téléchargements devient un JPG. Il peut aussi compresser ce qui dépasse une taille (ex. : PDF de plus de 4 Mo) ou convertir et compresser ; ce qui est déjà dans le dossier est inclus | Paramètres → Dossiers → Dossiers surveillés → **Choisissez…** → **Ajouter un dossier…**, choisissez le format et enregistrez |
-| **Conversions récentes** | Liste de ce qui a été fait, avec recherche, miniatures et boutons pour ouvrir, ouvrir avec un autre programme ou afficher dans le dossier | Clic droit sur l'icône → **Conversions récentes…** |
-| **Personnaliser la roue** | Masquer ce que vous n'utilisez pas et changer l'ordre des parts | Paramètres → Apparence de la roue → **Personnaliser…** |
-| **Préréglages** | Votre propre part sur la roue. Ex. : "Web" = JPG, qualité 80, jusqu'à 1600 px, sans localisation ; ou "MP3 léger" | Dans la même fenêtre : **Nouveau préréglage…** |
-| **Thème et transparence** | Roue claire, sombre ou comme Windows, plus ou moins transparente | Paramètres → Apparence de la roue → Thème et Opacité |
+| **Dossiers surveillés** | Tout ce qui arrive dans un dossier est converti tout seul. Ex. : chaque photo HEIC qui arrive dans Téléchargements devient un JPG. Il peut aussi compresser ce qui dépasse une taille (ex. : PDF de plus de 4 Mo) ou convertir et compresser ; ce qui est déjà dans le dossier est inclus | Paramètres → Dossiers surveillés → **Ajouter un dossier…** |
+| **Conversions récentes** | Liste de ce qui a été fait, avec recherche, miniatures et boutons pour ouvrir, ouvrir avec un autre programme, afficher dans le dossier ou annuler (le nouveau fichier va dans la Corbeille) | Clic droit sur l'icône → **Conversions récentes…** |
+| **Personnaliser la roue** | Faire glisser les parts où vous voulez et masquer ce que vous n'utilisez pas | Paramètres → Roue |
+| **Préréglages** | Votre propre part sur la roue. Ex. : "Web" = JPG, qualité 80, jusqu'à 1600 px, sans localisation ; ou "MP3 léger" | Paramètres → Préréglages → **Nouveau préréglage…** |
+| **Part pour un outil** | Un outil dont les réglages sont déjà choisis, sans ouvrir de fenêtre. Ex. : "Compresser un PDF à 4 Mo" | Dans la fenêtre de l'outil : **Enregistrer comme secteur…** |
+| **Répéter** | Relancer la dernière conversion ou le dernier outil sur les fichiers actuels, avec les mêmes réglages | Roue Actions → **Répéter** |
+| **Contenu copié** | Convertir une image copiée ou une capture d'écran | Sans rien sélectionner, **Ctrl + Maj + Espace** ; ou clic droit sur l'icône → **Convertir le contenu copié…** |
+| **Dossier par type et remplacement de l'original** | Envoyer chaque type de nouveau fichier (image, vidéo, audio, PDF, document) dans son propre dossier ; ou mettre le nouveau fichier à la place de l'original, qui va dans la Corbeille | Paramètres → Nouveaux fichiers |
+| **Emporter ses paramètres** | Tout exporter et importer sur un autre ordinateur ; Mexerica conserve aussi automatiquement une copie par jour | Paramètres → Général → Vos paramètres |
+| **Word, Excel et PowerPoint** | Si Microsoft Office est installé, ses fichiers sont convertis par Office lui-même ; sinon, par LibreOffice | Automatique |
+| **Thème et transparence** | Roue claire, sombre ou comme Windows, plus ou moins transparente | Paramètres → Roue → Apparence |
 | **Roue à plusieurs faces** | Quand il y a beaucoup d'options, la roue a plus d'une face | **Tab** ou la molette de la souris quand la roue est ouverte |
 | **Directement depuis le navigateur** | Convertir une image ou un fichier d'un site sans le télécharger avant | Faites glisser l'image ou le lien du site, appuyez sur **Espace** et déposez sur l'option. Le fichier va dans Téléchargements |
-| **Langue** | Portugais, anglais, espagnol, français, allemand, italien, japonais, coréen, chinois, russe, polonais, hindi et arabe. Mexerica s'ouvre en portugais | **Configurações** (Paramètres) → **Idioma** (Langue) |
-| **Mises à jour** | Avis près de l'horloge quand une nouvelle version sort ; un clic suffit pour mettre à jour. Le fichier téléchargé est vérifié (SHA-256) avant l'installation | Paramètres → Mises à jour (vérifier maintenant ou désactiver l'avis) |
+| **Langue** | Portugais, anglais, espagnol, français, allemand, italien, japonais, coréen, chinois, russe, polonais, hindi et arabe. Mexerica s'ouvre en portugais | **Configurações** (Paramètres) → **Geral** (Général) |
+| **Mises à jour** | Avis près de l'horloge quand une nouvelle version sort ; un clic suffit pour mettre à jour. Le fichier téléchargé est vérifié (SHA-256) avant l'installation | Paramètres → Général → Mises à jour (vérifier maintenant ou désactiver l'avis) |
 | **Vérifier l’intégrité du programme** | Vérifie que les outils (FFmpeg, Ghostscript, qpdf, ExifTool, LibreOffice), le menu du clic droit et le dossier de données fonctionnent correctement | Clic droit sur l'icône → **Vérifier l’intégrité du programme…** |
 | **Ligne de commande** | Tout ce que fait la roue, depuis l’Invite de commandes ou dans des scripts | Voir [Ligne de commande](#ligne-de-commande) |
 | **IA en ligne de commande** | Si Claude Code ou Codex sont installés, Mexerica leur fournit un guide d’utilisation de la commande `mexerica`, mis à jour à chaque version, pour qu’ils utilisent Mexerica au lieu d’installer d’autres programmes | Automatique ; désinstaller Mexerica supprime le guide |

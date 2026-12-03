@@ -264,25 +264,75 @@ static class Images
     };
 
     // ---------- Comprimir ----------
-    public static string Compress(string src, P p)
+    /// Comprimir por nível: qualidade e lado máximo de cada nível.
+    static void SaveLevel(MagickImage img, string dst, string ext, string level)
+    {
+        var (q, max) = level switch { "leve" => (85u, 4000u), "forte" => (58u, 1920u), _ => (72u, 2560u) };
+        img.Resize(new MagickGeometry(max, max) { Greater = true });
+        if (ext == "png") Quant(img, level == "forte" ? 128u : 256u);
+        Save(img, dst, ext, q);
+    }
+
+    /// O que a janela Comprimir mostra antes de fazer: o tamanho que vai dar e, se pedido, o mesmo trecho da imagem antes e depois.
+    public sealed record TrialResult(long Size, System.Windows.Media.ImageSource? Before, System.Windows.Media.ImageSource? After);
+
+    /// Comprime de verdade, com os mesmos ajustes, para uma pasta temporária que é apagada em seguida.
+    /// Null quando não dá para prever (imagem animada).
+    public static TrialResult? Trial(string src, P p, bool pictures)
+    {
+        var dir = Paths.Temp();
+        try
+        {
+            var made = CompressTo(src, p, dir);
+            if (made == null) return null;
+            long size = new FileInfo(made).Length;
+            if (!pictures) return new(size, null, null);
+            using var frames = LoadFrames(src, FrameExt(src));
+            var before = (MagickImage)frames[0];
+            using var after = new MagickImage(made);
+            // O mesmo trecho do meio nas duas, em tamanho real no original: é onde a perda aparece.
+            uint w = Math.Min(before.Width, PieceW), h = Math.Min(before.Height, PieceH);
+            double fw = w / (double)before.Width, fh = h / (double)before.Height;
+            return new(size, Piece(before, w, h), Piece(after, (uint)Math.Max(1, Math.Round(after.Width * fw)), (uint)Math.Max(1, Math.Round(after.Height * fh))));
+        }
+        finally { Paths.TryDelete(dir); }
+    }
+
+    public const uint PieceW = 192, PieceH = 140;
+
+    static System.Windows.Media.ImageSource Piece(MagickImage img, uint w, uint h)
+    {
+        using var piece = (MagickImage)img.Clone();
+        piece.Crop(new MagickGeometry((int)((img.Width - w) / 2), (int)((img.Height - h) / 2), w, h));
+        piece.ResetPage();
+        var picture = new System.Windows.Media.Imaging.BitmapImage();
+        picture.BeginInit();
+        picture.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+        picture.StreamSource = new MemoryStream(piece.ToByteArray(MagickFormat.Png));
+        picture.EndInit();
+        picture.Freeze();
+        return picture;
+    }
+
+    public static string Compress(string src, P p) => CompressTo(src, p, null)!;
+
+    /// trialDir: grava ali um arquivo de previsão em vez do resultado ao lado do original.
+    static string? CompressTo(string src, P p, string? trialDir)
     {
         var sourceExt = FrameExt(src);
         using var frames = LoadFrames(src, sourceExt);
-        if (frames.Count > 1) return CompressFrames(src, p, frames, sourceExt);
+        if (frames.Count > 1) return trialDir != null ? null : CompressFrames(src, p, frames, sourceExt);
         using var orig = (MagickImage)frames[0].Clone();
         var ext = sourceExt == "apng" ? "png" : SameOrJpg(src);
         if (ext is "tiff" or "bmp" or "gif") ext = orig.HasAlpha ? "png" : "jpg";
-        var dst = Paths.Out(src, ext, "comprimido");
+        var dst = trialDir != null ? Path.Combine(trialDir, "previsao." + ext) : Paths.Out(src, ext, "comprimido");
         long target = TargetBytes(src, p);
         orig.Strip();
 
         if (target <= 0)
         {
-            var (q, max) = p.S("nivel", "media") switch { "leve" => (85u, 4000u), "forte" => (58u, 1920u), _ => (72u, 2560u) };
             using var img = (MagickImage)orig.Clone();
-            img.Resize(new MagickGeometry(max, max) { Greater = true });
-            if (ext == "png") Quant(img, p.S("nivel") == "forte" ? 128u : 256u);
-            Save(img, dst, ext, q);
+            SaveLevel(img, dst, ext, p.S("nivel", "media"));
             return dst;
         }
 

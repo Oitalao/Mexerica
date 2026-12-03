@@ -78,15 +78,21 @@ As Configurações abrem com clique duplo no ícone do Mexerica perto do relógi
 
 | Recurso | Para que serve | Onde fica |
 |---|---|---|
-| **Pastas monitoradas** | Tudo o que cair numa pasta é convertido sozinho. Ex.: toda foto HEIC que chega em Downloads vira JPG. Também pode comprimir o que passar de um tamanho (ex.: PDF acima de 4 MB) ou converter e comprimir; o que já está na pasta entra junto | Configurações → Pastas → Pastas monitoradas → **Escolher…** → **Adicionar pasta…**, escolha o formato e salve |
-| **Conversões recentes** | Lista do que foi feito, com busca, miniatura e botões para abrir, abrir com outro programa ou mostrar na pasta | Botão direito no ícone → **Conversões recentes…** |
-| **Personalizar a roda** | Esconder o que você não usa e mudar a ordem das fatias | Configurações → Aparência da roda → **Personalizar…** |
-| **Predefinições** | Uma fatia sua na roda. Ex.: "Site" = JPG, qualidade 80, até 1600 px, sem localização; ou "MP3 leve" | Na mesma janela: **Nova predefinição…** |
-| **Tema e transparência** | Roda clara, escura ou igual ao Windows, mais ou menos transparente | Configurações → Aparência da roda → Tema e Opacidade |
+| **Pastas monitoradas** | Tudo o que cair numa pasta é convertido sozinho. Ex.: toda foto HEIC que chega em Downloads vira JPG. Também pode comprimir o que passar de um tamanho (ex.: PDF acima de 4 MB) ou converter e comprimir; o que já está na pasta entra junto | Configurações → Pastas monitoradas → **Adicionar pasta…** |
+| **Conversões recentes** | Lista do que foi feito, com busca, miniatura e botões para abrir, abrir com outro programa, mostrar na pasta ou desfazer (o arquivo novo vai para a Lixeira) | Botão direito no ícone → **Conversões recentes…** |
+| **Personalizar a roda** | Arrastar as fatias para o lugar que quiser e esconder o que você não usa | Configurações → Roda |
+| **Predefinições** | Uma fatia sua na roda. Ex.: "Site" = JPG, qualidade 80, até 1600 px, sem localização; ou "MP3 leve" | Configurações → Predefinições → **Nova predefinição…** |
+| **Fatia de ferramenta** | Uma ferramenta com os ajustes já escolhidos, sem abrir janela. Ex.: "Comprimir PDF até 4 MB" | Na janela da ferramenta: **Guardar como fatia…** |
+| **Repetir** | Refaz nos arquivos de agora a última conversão ou ferramenta, com os mesmos ajustes | Roda Ações → **Repetir** |
+| **O que foi copiado** | Converter uma imagem copiada ou um print de tela | Sem nada selecionado, **Ctrl + Shift + Espaço**; ou botão direito no ícone → **Converter o que foi copiado…** |
+| **Pasta por tipo e substituir o original** | Mandar cada tipo de arquivo novo (imagem, vídeo, áudio, PDF, documento) para uma pasta própria; ou pôr o arquivo novo no lugar do original, que vai para a Lixeira | Configurações → Arquivos novos |
+| **Levar as configurações** | Exportar e importar tudo para outro computador; o Mexerica também guarda sozinho uma cópia por dia | Configurações → Geral → Suas configurações |
+| **Word, Excel e PowerPoint** | Com o Microsoft Office instalado, os arquivos dele são convertidos pelo próprio Office; sem ele, pelo LibreOffice | Automático |
+| **Tema e transparência** | Roda clara, escura ou igual ao Windows, mais ou menos transparente | Configurações → Roda → Aparência |
 | **Roda com lados** | Quando há muitas opções, a roda ganha mais de um lado | **Tab** ou rodinha do mouse com a roda aberta |
 | **Direto do navegador** | Converter uma imagem ou um arquivo de um site sem baixar antes | Arraste a imagem ou o link do site, aperte **Espaço** e solte na opção. O arquivo fica em Downloads |
-| **Idioma** | Português, inglês, espanhol, francês, alemão, italiano, japonês, coreano, chinês, russo, polonês, hindi e árabe | Configurações → Idioma |
-| **Atualizações** | Aviso perto do relógio quando sai versão nova; um clique atualiza. O arquivo baixado é conferido (SHA-256) antes de instalar | Configurações → Atualizações (procurar agora ou desligar o aviso) |
+| **Idioma** | Português, inglês, espanhol, francês, alemão, italiano, japonês, coreano, chinês, russo, polonês, hindi e árabe | Configurações → Geral |
+| **Atualizações** | Aviso perto do relógio quando sai versão nova; um clique atualiza. O arquivo baixado é conferido (SHA-256) antes de instalar | Configurações → Geral → Atualizações (procurar agora ou desligar o aviso) |
 | **Verificar integridade do programa** | Confere se as ferramentas (FFmpeg, Ghostscript, qpdf, ExifTool, LibreOffice), o menu do botão direito e a pasta de dados estão bem | Botão direito no ícone → **Verificar integridade do programa…** |
 | **Linha de comando** | Tudo o que a roda faz, pelo Prompt ou em scripts | Veja [Linha de comando](#linha-de-comando) |
 | **IAs de linha de comando** | Se o Claude Code ou o Codex estiverem instalados, o Mexerica deixa para eles um guia de uso do comando `mexerica`, atualizado a cada versão, para que usem o Mexerica em vez de instalar outros programas | Automático; desinstalar o Mexerica apaga o guia |

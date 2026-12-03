@@ -80,15 +80,21 @@ La Configuración se abre con doble clic en el icono de Mexerica junto al reloj,
 
 | Función | Para qué sirve | Dónde está |
 |---|---|---|
-| **Carpetas vigiladas** | Todo lo que cae en una carpeta se convierte solo. Ej.: toda foto HEIC que llega a Descargas se convierte en JPG. También puede comprimir lo que supere un tamaño (ej.: PDF de más de 4 MB) o convertir y comprimir; lo que ya está en la carpeta también entra | Configuración → Carpetas → Carpetas vigiladas → **Elige…** → **Agregar carpeta…**, elige el formato y guarda |
-| **Conversiones recientes** | Lista de lo que se hizo, con búsqueda, miniaturas y botones para abrir, abrir con otro programa o mostrar en la carpeta | Botón derecho en el icono → **Conversiones recientes…** |
-| **Personalizar la rueda** | Ocultar lo que no usas y cambiar el orden de las porciones | Configuración → Aspecto de la rueda → **Personalizar…** |
-| **Preajustes** | Una porción tuya en la rueda. Ej.: "Web" = JPG, calidad 80, hasta 1600 px, sin ubicación; o "MP3 ligero" | En la misma ventana: **Nuevo preajuste…** |
-| **Tema y transparencia** | Rueda clara, oscura o igual que Windows, más o menos transparente | Configuración → Aspecto de la rueda → Tema y Opacidad |
+| **Carpetas vigiladas** | Todo lo que cae en una carpeta se convierte solo. Ej.: toda foto HEIC que llega a Descargas se convierte en JPG. También puede comprimir lo que supere un tamaño (ej.: PDF de más de 4 MB) o convertir y comprimir; lo que ya está en la carpeta también entra | Configuración → Carpetas vigiladas → **Agregar carpeta…** |
+| **Conversiones recientes** | Lista de lo que se hizo, con búsqueda, miniaturas y botones para abrir, abrir con otro programa, mostrar en la carpeta o deshacer (el archivo nuevo va a la Papelera) | Botón derecho en el icono → **Conversiones recientes…** |
+| **Personalizar la rueda** | Arrastrar las porciones al lugar que quieras y ocultar lo que no usas | Configuración → Rueda |
+| **Preajustes** | Una porción tuya en la rueda. Ej.: "Web" = JPG, calidad 80, hasta 1600 px, sin ubicación; o "MP3 ligero" | Configuración → Preajustes → **Nuevo preajuste…** |
+| **Porción de herramienta** | Una herramienta con los ajustes ya elegidos, sin abrir ninguna ventana. Ej.: "Comprimir PDF hasta 4 MB" | En la ventana de la herramienta: **Guardar como sector…** |
+| **Repetir** | Repite en los archivos actuales la última conversión o herramienta, con los mismos ajustes | Rueda Acciones → **Repetir** |
+| **Lo que se ha copiado** | Convertir una imagen copiada o una captura de pantalla | Sin nada seleccionado, **Ctrl + Shift + Espacio**; o botón derecho en el icono → **Convertir el contenido del portapapeles…** |
+| **Carpeta por tipo y sustituir el original** | Enviar cada tipo de archivo nuevo (imagen, vídeo, audio, PDF, documento) a su propia carpeta; o poner el archivo nuevo en lugar del original, que va a la Papelera | Configuración → Archivos nuevos |
+| **Llevar la configuración** | Exportar e importar todo a otro ordenador; Mexerica también guarda automáticamente una copia al día | Configuración → General → Tu configuración |
+| **Word, Excel y PowerPoint** | Con Microsoft Office instalado, sus archivos se convierten con el propio Office; sin él, con LibreOffice | Automático |
+| **Tema y transparencia** | Rueda clara, oscura o igual que Windows, más o menos transparente | Configuración → Rueda → Apariencia |
 | **Rueda con caras** | Cuando hay muchas opciones, la rueda tiene más de una cara | **Tab** o la rueda del ratón con la rueda abierta |
 | **Directo desde el navegador** | Convertir una imagen o un archivo de un sitio web sin descargarlo antes | Arrastra la imagen o el enlace del sitio, pulsa **Espacio** y suelta sobre la opción. El archivo queda en Descargas |
-| **Idioma** | Portugués, inglés, español, francés, alemán, italiano, japonés, coreano, chino, ruso, polaco, hindi y árabe. Mexerica se abre en portugués | **Configurações** (Configuración) → **Idioma** |
-| **Actualizaciones** | Aviso junto al reloj cuando sale una versión nueva; un clic actualiza. El archivo descargado se comprueba (SHA-256) antes de instalar | Configuración → Actualizaciones (buscar ahora o desactivar el aviso) |
+| **Idioma** | Portugués, inglés, español, francés, alemán, italiano, japonés, coreano, chino, ruso, polaco, hindi y árabe. Mexerica se abre en portugués | **Configurações** (Configuración) → **Geral** (General) |
+| **Actualizaciones** | Aviso junto al reloj cuando sale una versión nueva; un clic actualiza. El archivo descargado se comprueba (SHA-256) antes de instalar | Configuración → General → Actualizaciones (buscar ahora o desactivar el aviso) |
 | **Verificar la integridad del programa** | Comprueba que las herramientas (FFmpeg, Ghostscript, qpdf, ExifTool, LibreOffice), el menú del botón derecho y la carpeta de datos funcionen correctamente | Botón derecho en el icono → **Verificar la integridad del programa…** |
 | **Línea de comandos** | Todo lo que hace la rueda, desde el Símbolo del sistema o en scripts | Mira [Línea de comandos](#línea-de-comandos) |
 | **IAs de línea de comandos** | Si Claude Code o Codex están instalados, Mexerica les deja una guía de uso del comando `mexerica`, actualizada con cada versión, para que usen Mexerica en vez de instalar otros programas | Automático; al desinstalar Mexerica se elimina la guía |

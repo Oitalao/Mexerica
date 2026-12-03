@@ -41,6 +41,16 @@ sealed class Op
     public Action<string[]>? Ui { get; init; }
     /// Em vez do aviso "Pronto", mostra o resultado (texto) numa janela própria.
     public Action<string>? Show { get; init; }
+    /// Preenchidos ao montar a roda: de qual roda e de qual tipo de arquivo a fatia veio.
+    public Mode Mode { get; set; }
+    public string Group { get; set; } = "";
+    /// Fatia com ajustes já guardados (Ask só devolve o que foi guardado, sem abrir janela).
+    public bool Fixed { get; init; }
+    /// A fatia Repetir: refaz a última operação; ela mesma não vira "a última" nem conta como uso.
+    public bool Replay { get; init; }
+    /// O resultado é o arquivo inteiro de outro jeito (convertido, comprimido, girado…), não um pedaço dele:
+    /// só nestes a opção "pôr o arquivo novo no lugar do original" vale.
+    public bool Whole { get; set; }
 }
 
 /// Trabalho em andamento: progresso e cancelamento chegam aos motores sem passar parâmetro.
@@ -57,7 +67,8 @@ sealed class Job
     public static void Warn(string message)
     {
         Log.Write(message);
-        Current?.Warnings.Enqueue(Tr.T(message));
+        var text = Tr.T(message);
+        if (Current is { } job && !job.Warnings.Contains(text)) job.Warnings.Enqueue(text);
     }
 
     // Cada arquivo que roda em paralelo tem sua vaga; a barra mostra a média.

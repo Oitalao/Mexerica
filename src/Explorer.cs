@@ -46,6 +46,7 @@ static class Explorer
             }
             var title = Native.TextOf(fg);
             string[]? fallback = null;
+            bool activeSeen = false;
             for (int i = 0; i < sw.Count; i++)
             {
                 dynamic? w = sw.Item(i);
@@ -56,12 +57,16 @@ static class Explorer
                     var sel = Paths(w.Document.SelectedItems());
                     // Com abas no Windows 11, várias entradas têm a mesma janela: a da aba ativa tem o nome no título.
                     string name = w.LocationName;
-                    if (title.StartsWith(name, StringComparison.OrdinalIgnoreCase) && sel.Length > 0) return sel;
-                    if (sel.Length > 0) fallback ??= sel;
+                    if (!string.IsNullOrEmpty(name) && title.StartsWith(name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (sel.Length > 0) return sel;
+                        activeSeen = true; // a aba à mostra está sem nada selecionado: não vale a seleção de uma aba escondida
+                    }
+                    else if (sel.Length > 0) fallback ??= sel;
                 }
                 catch { }
             }
-            return fallback ?? Array.Empty<string>();
+            return activeSeen ? Array.Empty<string>() : fallback ?? Array.Empty<string>();
         }
         catch (Exception ex) { Log.Write("seleção do Explorador: " + ex.Message); return Array.Empty<string>(); }
     }

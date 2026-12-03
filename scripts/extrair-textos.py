@@ -42,7 +42,7 @@ def extract():
     broad = {'Catalog.cs', 'Settings.cs', 'WheelWindow.cs', 'ShellMenu.cs', 'App.cs', 'Toast.cs',
              'Personalizar.cs', 'Dialogs.cs', 'Form.cs', 'WelcomeWindow.cs', 'Recentes.cs',
              'Vigia.cs', 'Atualizar.cs', 'MediaWindow.cs', 'PdfWindows.cs', 'ImageEditor.cs',
-             'InfoWindows.cs', 'FloatWindow.cs', 'LibreOfficeSetup.cs', 'Teste.cs'}
+             'InfoWindows.cs', 'FloatWindow.cs', 'LibreOfficeSetup.cs', 'Teste.cs', 'Configuracoes.cs'}
     for path in (ROOT / 'src').rglob('*.cs'):
         if 'obj' in path.parts or 'bin' in path.parts: continue
         if path.name == 'AppRegression.cs': continue  # testes sem tela, nada aparece ao usuário

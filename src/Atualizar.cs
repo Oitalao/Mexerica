@@ -129,6 +129,7 @@ static class Updater
                 if (!hash.Equals(r.Sha256, StringComparison.OrdinalIgnoreCase))
                     throw new Exception("O instalador baixado não confere com o publicado (SHA-256). Nada foi instalado.");
             }
+            job.Cts.Token.ThrowIfCancellationRequested();
             // Guarda as novidades para mostrar quando a versão nova abrir.
             var c = Config.Now.Clone(); c.UpdateNotes = r.Notes; c.UpdateNotesVersion = r.Version.ToString(3); c.Save();
             App.Toast.Show("Instalando a atualização…", "O Mexerica volta sozinho em instantes.", sticky: true);
@@ -137,7 +138,7 @@ static class Updater
         }
         catch (OperationCanceledException) { App.Toast.Show("Atualização cancelada", ""); }
         catch (Exception ex) { Log.Write("atualização: " + ex); App.Toast.Show("Não deu para atualizar", App.Friendly(ex), error: true); }
-        finally { if (!launched && dir != null) Paths.TryDelete(dir); }
+        finally { App.Toast.Finish(job); if (!launched && dir != null) Paths.TryDelete(dir); }
     }
 
     /// Primeira vez numa versão nova: mostra o que mudou (guardado antes de atualizar, ou buscado no GitHub).

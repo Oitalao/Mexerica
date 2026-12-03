@@ -56,6 +56,8 @@ sealed class Recent
     public string Op { get; set; } = "";
     public string[] Inputs { get; set; } = Array.Empty<string>();
     public string[] Outputs { get; set; } = Array.Empty<string>();
+    /// Tamanho de cada resultado quando ficou pronto (-1 = pasta): o Desfazer só apaga o que continua sendo o mesmo arquivo.
+    public long[] Sizes { get; set; } = Array.Empty<long>();
 }
 
 /// Histórico das conversões (até 300), em %LOCALAPPDATA%\Mexerica\recentes.json.
@@ -96,12 +98,14 @@ static class History
         lock (file)
         {
             _ = Items;
-            items!.Insert(0, new Recent { When = DateTime.Now, Op = op, Inputs = inputs, Outputs = outs });
+            items!.Insert(0, new Recent { When = DateTime.Now, Op = op, Inputs = inputs, Outputs = outs, Sizes = outs.Select(Length).ToArray() });
             if (items!.Count > 300) items.RemoveRange(300, items.Count - 300);
             Save();
         }
         Application.Current?.Dispatcher.BeginInvoke(() => Changed?.Invoke());
     }
+
+    internal static long Length(string path) { try { return File.Exists(path) ? new FileInfo(path).Length : -1; } catch { return -1; } }
 
     public static void Remove(Recent r) { lock (file) { _ = Items; items!.Remove(r); Save(); } Changed?.Invoke(); }
     public static void Clear() { lock (file) { _ = Items; items!.Clear(); Save(); } Changed?.Invoke(); }
@@ -137,7 +141,7 @@ sealed class HistoryWindow : Window
     internal HistoryWindow()
     {
         Title = "Mexerica: conversões recentes";
-        Width = 640; Height = 620; WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Width = 740; Height = 620; WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Ui.Dark(this);
         var root = new DockPanel { Margin = new Thickness(18) };
         var top = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
@@ -192,6 +196,15 @@ sealed class HistoryWindow : Window
         B("Abrir", () => Shell.Open(first), exists);
         B("Abrir com…", () => Shell.OpenWith(first), exists && File.Exists(first));
         B("Pasta", () => Toast.Reveal(first), exists);
+        var undo = B("Desfazer", () =>
+        {
+            // Confere de novo na hora: a janela pode estar aberta há tempo e o original ter saído do lugar.
+            if (!CanUndo(r)) { App.Toast.Show("Não dá mais para desfazer", "O original saiu do lugar ou o arquivo novo foi mexido."); return; }
+            int gone = r.Outputs.Count(o => App.Recycle(o.TrimEnd('\\')));
+            History.Remove(r);
+            App.Toast.Show("Desfeito", gone == 1 ? "O arquivo novo foi para a Lixeira." : $"{gone} arquivos novos foram para a Lixeira.");
+        }, CanUndo(r));
+        undo.ToolTip = Tr.T("Manda para a Lixeira o que esta conversão criou. O original não é mexido.");
         var x = B("✕", () => History.Remove(r));
         x.ToolTip = "Tirar da lista";
         DockPanel.SetDock(buttons, Dock.Right);
@@ -207,6 +220,37 @@ sealed class HistoryWindow : Window
         row.MouseLeftButtonUp += (_, e) => { if (e.ClickCount == 1 && exists && e.OriginalSource is not Button) { } };
         row.MouseDown += (_, e) => { if (e.ClickCount == 2 && exists) Shell.Open(first); };
         return row;
+    }
+
+    /// Dá para desfazer quando o que foi criado ainda está lá como foi criado e os originais continuam no lugar
+    /// (sem original, o arquivo novo é o único que sobrou: não se apaga).
+    internal static bool CanUndo(Recent r)
+    {
+        try
+        {
+            if (r.Inputs.Length == 0 || r.Op.Contains("pasta monitorada", StringComparison.OrdinalIgnoreCase)) return false;
+            var inputs = r.Inputs.Select(i => i.TrimEnd('\\')).ToList();
+            if (inputs.Any(i => !File.Exists(i) && !Directory.Exists(i))) return false;
+            // Registro antigo, de antes de o tamanho ser anotado: não há como saber se o arquivo ainda é o mesmo.
+            if (r.Sizes.Length != r.Outputs.Length) return false;
+            for (int n = 0; n < r.Outputs.Length; n++)
+            {
+                var o = r.Outputs[n].TrimEnd('\\');
+                if (History.Length(o) != r.Sizes[n]) return false; // outro arquivo tomou o lugar do que foi criado
+                if (inputs.Contains(o, StringComparer.OrdinalIgnoreCase)) return false; // edição no lugar
+                // Mexeram nele depois de pronto (ou puseram coisa na pasta criada): já não é só o que o Mexerica criou.
+                var limit = r.When.AddSeconds(3);
+                if (File.Exists(o)) { if (File.GetLastWriteTime(o) > limit) return false; }
+                else if (Directory.Exists(o))
+                {
+                    foreach (var inside in Directory.EnumerateFileSystemEntries(o, "*", SearchOption.AllDirectories))
+                        if (File.GetLastWriteTime(inside) > limit || File.GetCreationTime(inside) > limit) return false;
+                }
+                else return false;
+            }
+            return true;
+        }
+        catch { return false; }
     }
 
     static string Quando(DateTime t)

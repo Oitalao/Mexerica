@@ -37,6 +37,21 @@ static class App
         { Environment.ExitCode = AppRegression.Run(regression); return; }
         if (Environment.GetEnvironmentVariable("MEXERICA_TESTE_UI") is string language && language.Length > 0)
         { RenderUi(language); return; }
+        // Abre só a janela de configurações numa seção (ex.: "qualidade" ou "qualidade:lista" para já abrir a primeira lista).
+        if (Environment.GetEnvironmentVariable("MEXERICA_TESTE_JANELA") is { Length: > 0 } onlyWindow)
+        {
+            var parts = onlyWindow.Split(':');
+            var single = new Application();
+            var window = new SettingsWindow(parts[0]) { WindowStartupLocation = WindowStartupLocation.Manual, Left = 40, Top = 40, Topmost = true };
+            if (parts.Length > 1)
+                window.ContentRendered += (_, _) =>
+                {
+                    var combo = AppRegression.Logical(window).OfType<System.Windows.Controls.ComboBox>().FirstOrDefault();
+                    if (combo != null) combo.IsDropDownOpen = true;
+                };
+            single.Run(window);
+            return;
+        }
         if (Environment.GetEnvironmentVariable("MEXERICA_TESTE_EDITOR") is string ed && ed.Length > 0)
         { VideoEditorTest.Run(ed.Split('|')); return; }
         if (args.Length >= 1 && args[0] == "--executar")
@@ -49,9 +64,10 @@ static class App
                 Environment.ExitCode = 1; Log.Write(ex.ToString());
                 try { File.WriteAllText(args[3], "ERRO " + args[2] + ": " + Friendly(ex)); } catch { }
             }
+            MsOffice.Shutdown();
             return;
         }
-        if (args.Length >= 1 && Cli.Verbs.Contains(args[0].ToLowerInvariant())) { Environment.ExitCode = Cli.Run(args); return; }
+        if (args.Length >= 1 && Cli.Verbs.Contains(args[0].ToLowerInvariant())) { Environment.ExitCode = Cli.Run(args); MsOffice.Shutdown(); return; }
         if (args.Length >= 1 && args[0] == "--remover-menu") { ShellMenu.Remove(); return; }
         if (args.Length >= 1 && args[0] == "--sair") { QuitOther(); return; }
         // Do menu do botão direito: --menu-lista <modo> <opção> <arquivo com a lista> (todos os selecionados de uma vez)
@@ -72,6 +88,7 @@ static class App
         bool firstRun = args.Contains("--boas-vindas") || !File.Exists(Path.Combine(Paths.Data, "config.json"));
         app.Startup += (_, _) => Start(fromMenu || args.Contains("--silencioso"), firstRun && !fromMenu);
         app.Run();
+        MsOffice.Shutdown();
     }
 
     static void RenderUi(string language)
@@ -94,14 +111,25 @@ static class App
         var wheelPreview = new WheelWindow(Catalog.For, (_, _) => { });
         wheelPreview.Preview(sample);
         Render(wheelPreview, Path.Combine(folder, $"roda-{language}.png"));
-        Render(new CustomizeWindow(Config.Now), Path.Combine(folder, $"personalizar-{language}.png"));
+        foreach (var id in new[] { "teclas", "qualidade", "arquivos", "roda", "predefinicoes" })
+            Render(new SettingsWindow(id), Path.Combine(folder, $"configuracoes-{id}-{language}.png"));
+        var dragging = new SettingsWindow("roda");
+        var wheelEditor = dragging.Editor!;
+        wheelEditor.Toggle(wheelEditor.Shown[^1]);
+        wheelEditor.Press(wheelEditor.SliceCenter(0)); wheelEditor.MoveTo(wheelEditor.SliceCenter(0) + new Vector(10, 10), true);
+        wheelEditor.MoveTo(wheelEditor.SliceCenter(4) + new Vector(6, 4), true);
+        Render(dragging, Path.Combine(folder, $"configuracoes-roda-arrasto-{language}.png"));
+        Config.Now.WheelOrder.Clear(); Config.Now.WheelHidden.Clear();
         Render(new PresetWindow(null), Path.Combine(folder, $"predefinicao-{language}.png"));
-        Render(new WatchWindow(new()
+        Config.Now.WatchFolders = new()
         {
             new WatchFolder { Folder = folder, Target = "jpg", Subfolders = true },
-            new WatchFolder { Folder = folder, Action = "comprimir" },
+            new WatchFolder { Folder = folder, Action = "comprimir", Enabled = false },
             new WatchFolder { Folder = Path.Combine(folder, "nao-existe"), Action = "ambos", TargetMb = 2 },
-        }), Path.Combine(folder, $"pastas-{language}.png"));
+        };
+        Render(new SettingsWindow("pastas"), Path.Combine(folder, $"pastas-{language}.png"));
+        Render(new WatchEdit(Config.Now.WatchFolders[2], false), Path.Combine(folder, $"pasta-editar-{language}.png"));
+        Config.Now.WatchFolders = new();
         Render(new HistoryWindow(), Path.Combine(folder, $"recentes-{language}.png"));
         Render(new WhatsNewWindow("1.1.0", "- Novidade de exemplo\n- Outra novidade"), Path.Combine(folder, $"novidades-{language}.png"));
         Render(new HelpWindow(), Path.Combine(folder, $"como-usar-{language}.png"));
@@ -142,14 +170,19 @@ static class App
         foreach (var (name, ask) in new (string, Func<string[], P?>)[]
         {
             ("juntar", Dialogs.MergeName), ("limite", Dialogs.SizeLimit), ("carimbar", Dialogs.Stamp),
-            ("senha", Dialogs.PdfProtect), ("renomear", Dialogs.Rename), ("dividir", fs => Dialogs.SplitPdf(fs.Take(1).ToArray())),
+            ("senha", Dialogs.PdfProtect), ("converter-juntar", fs => Dialogs.ConvertMerge(fs, "PDF")), ("renomear", Dialogs.Rename), ("dividir", fs => Dialogs.SplitPdf(fs.Take(1).ToArray())),
         })
         { shot = name; ask(docs); }
-        Form.Capture = null;
         var test = Path.Combine(folder, "pasta-teste-" + language);
         if (Directory.Exists(test)) Directory.Delete(test, true);
         Directory.CreateDirectory(test);
-        TestFolder.Create(test);
+        var testDir = TestFolder.Create(test);
+        // Janela de ferramenta aberta pela roda: com o botão de guardar como fatia.
+        shot = "comprimir";
+        Form.Context = (Mode.Tools, "Comprimir", "Image");
+        Dialogs.Compress(new[] { Path.Combine(testDir, Tr.T("foto") + ".jpg") }, "imagem");
+        Form.Context = null;
+        Form.Capture = null;
         app.Shutdown();
     }
 
@@ -285,6 +318,8 @@ static class App
         }
         if (!open) return false;
         if (ModeFor(vk) is Mode m) { d.BeginInvoke(() => wheel.SetMode(m)); return true; }
+        // Roda pelo teclado: digitar o começo do nome escolhe a fatia ("pd" vai para PDF).
+        if (wheel.IsKeyboard && (vk is >= 0x30 and <= 0x39 or >= 0x41 and <= 0x5A)) { char typed = (char)vk; d.BeginInvoke(() => wheel.Type(typed)); return true; }
         switch (vk)
         {
             case 0x25 or 0x26: d.BeginInvoke(() => wheel.Step(-1)); return true; // ← ↑
@@ -317,7 +352,9 @@ static class App
         Application.Current.Dispatcher.BeginInvoke(() =>
         {
             var fs = Explorer.Selection();
-            if (fs.Length == 0) { Toast.Show("Nada selecionado", "Selecione arquivos no Explorador e use o atalho de novo."); return; }
+            // Nada selecionado: vale o que foi copiado (um print de tela, uma imagem de um site, arquivos copiados).
+            if (fs.Length == 0) fs = Copied();
+            if (fs.Length == 0) { Toast.Show("Nada selecionado", "Selecione arquivos no Explorador, ou copie uma imagem, e use o atalho de novo."); return; }
             Native.GetCursorPos(out var p);
             // Se o cursor está longe da janela, abre no meio dela.
             var fg = Native.GetAncestor(Native.GetForegroundWindow(), 2);
@@ -326,6 +363,52 @@ static class App
             wheel.ArmKeyboard(Mode.Convert, fs, p);
         });
         return true;
+    }
+
+    /// O que está na área de transferência, como arquivos: os arquivos copiados ou a imagem copiada, gravada num temporário
+    /// sem perda (BMP, para a roda oferecer PNG, JPG, PDF…). O que sair dela vai para Downloads, como tudo o que nasce de temporário.
+    internal static string[] Copied()
+    {
+        try
+        {
+            if (Clipboard.ContainsFileDropList())
+                return Clipboard.GetFileDropList().Cast<string>().Where(f => File.Exists(f) || Directory.Exists(f)).ToArray();
+            if (!Clipboard.ContainsImage()) return Array.Empty<string>();
+            var image = Clipboard.GetImage();
+            if (image == null) return Array.Empty<string>();
+            return new[] { SaveCopied(image) };
+        }
+        catch (Exception ex) { Log.Write("área de transferência: " + ex.Message); return Array.Empty<string>(); }
+    }
+
+    static readonly List<(string dir, DateTime when)> copiedDirs = new();
+
+    /// Grava a imagem copiada num temporário e avisa que o resultado dela vai para Downloads
+    /// (sem o aviso, o arquivo novo nasceria dentro da pasta temporária, que o Mexerica apaga depois).
+    internal static string SaveCopied(BitmapSource image)
+    {
+        // Cada tentativa deixa um BMP grande: os de mais de uma hora já serviram ou foram abandonados.
+        foreach (var old in copiedDirs.Where(c => DateTime.Now - c.when > TimeSpan.FromHours(1)).ToList()) { Paths.TryDelete(old.dir); copiedDirs.Remove(old); }
+        var dir = Paths.Temp();
+        copiedDirs.Add((dir, DateTime.Now));
+        var encoder = new BmpBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(new FormatConvertedBitmap(image, PixelFormats.Bgr24, null, 0)));
+        var file = Path.Combine(dir, Tr.T("Imagem copiada") + DateTime.Now.ToString(" yyyy-MM-dd HH.mm.ss") + ".bmp");
+        using (var stream = File.Create(file)) encoder.Save(stream);
+        Paths.RedirectSource(file, Path.Combine(Paths.Downloads(), Path.GetFileName(file)));
+        return file;
+    }
+
+    /// Menu do ícone: abre a roda para o que foi copiado, em qualquer programa.
+    static void OpenCopied()
+    {
+        if (Config.Now.Paused) { Toast.Show("Mexerica pausado", "Tire a pausa pelo ícone perto do relógio."); return; }
+        var fs = Copied();
+        if (fs.Length == 0) { Toast.Show("Nada copiado", "Copie uma imagem (um print de tela, por exemplo) ou arquivos e tente de novo."); return; }
+        Native.GetCursorPos(out var p);
+        var area = SystemParameters.WorkArea;
+        var k = Native.ScaleAt(p);
+        wheel.ArmKeyboard(Mode.Convert, fs, new Native.POINT { X = (int)((area.Left + area.Width / 2) * k), Y = (int)((area.Top + area.Height / 2) * k) });
     }
 
     // ---------- Pedidos do menu do botão direito ----------
@@ -393,6 +476,25 @@ static class App
     }
 
 
+    /// Conta o uso da fatia (para "mais usadas primeiro") e guarda a operação para a fatia Repetir.
+    /// Só vira "a última" o que dá para refazer sem perguntar: sem janela, ou com janela de campos simples, e nunca com senha.
+    static void Remember(Op op, P p)
+    {
+        if (op.Replay) return;
+        try
+        {
+            var c = Config.Now;
+            var key = WheelCustom.UseKey(op);
+            c.WheelUse[key] = (c.WheelUse.TryGetValue(key, out var n) ? n : 0) + 1;
+            // Ajuste que depende de arquivo temporário (a camada desenhada no editor de imagem) não se repete: o arquivo já foi apagado.
+            bool repeatable = (op.Fixed || op.Ask == null || Form.Used) && !p.ContainsKey("_tmp") && !p.ContainsKey("camada");
+            if (repeatable && !Memory.Secret(p.Keys))
+                c.Last = new LastOp { Mode = op.Mode.ToString(), Label = op.Label, Group = op.Group, Params = op.Fixed ? new() : Memory.Clean(p, true) };
+            c.Save();
+        }
+        catch (Exception ex) { Log.Write("lembrar: " + ex.Message); }
+    }
+
     static async void Run(Op op, string[] files)
     {
         files = Robust.Resolve(files);
@@ -402,19 +504,24 @@ static class App
             catch (Exception ex) { Log.Write(ex.ToString()); Toast.Show("Não deu certo", ex.Message, error: true); }
             return;
         }
-        P p = P.None;
-        if (op.Ask != null)
-        {
-            try { p = op.Ask(files)!; }
-            catch (Exception ex) { Log.Write(ex.ToString()); Toast.Show("Não deu certo", ex.Message, error: true); return; }
-            if (p == null) { Trim(); return; }
-        }
-        // PDFs com senha: pede a senha e descriptografa para um temp antes de converter.
+        // PDFs com senha: pede a senha e descriptografa para um temp antes de tudo, porque a janela da ferramenta
+        // (Organizar, Tarjar, Dividir) já precisa abrir o PDF.
         var originals = files;
         string? pwTmp = null;
         try { (files, pwTmp) = await UnlockPdfs(files); }
         catch (OperationCanceledException) { Trim(); return; }
         catch (Exception ex) { Log.Write(ex.ToString()); Toast.Show("Não deu certo", Friendly(ex), error: true); return; }
+        P p = P.None;
+        Form.Used = false;
+        if (op.Ask != null)
+        {
+            Form.Context = op.Fixed || op.Replay ? null : (op.Mode, op.Label, op.Group);
+            try { p = op.Ask(files)!; }
+            catch (Exception ex) { Log.Write(ex.ToString()); Toast.Show("Não deu certo", ex.Message, error: true); p = null!; }
+            finally { Form.Context = null; }
+            if (p == null) { if (pwTmp != null) Paths.TryDelete(pwTmp); Trim(); return; }
+        }
+        Remember(op, p);
         string what = files.Length == 1 ? Path.GetFileName(files[0].TrimEnd('\\')) : $"{files.Length} arquivos";
         // Ordem escolhida na janela de ajustes (juntar, carimbar): os arquivos seguem nela, e os motores sabem a ordem.
         if (!ReferenceEquals(p, P.None) && p.ContainsKey("ordem")) { files = Form.Ordered(files, p); originals = Form.Ordered(originals, p); }
@@ -426,10 +533,11 @@ static class App
         Toast.Track(job, $"{op.Label}…", what);
         var outputs = new List<string>();
         var errors = new List<string>();
+        var pairs = new List<(string src, string dst)>();
         bool canceled = false;
         try
         {
-            if (op.All != null)
+            if (op.All != null && (op.One == null || p.B("juntar")))
             {
                 try { var r = await Task.Run(() => op.All(files, p)); if (r != null) outputs.Add(r); }
                 catch (OperationCanceledException) { canceled = true; }
@@ -441,31 +549,117 @@ static class App
                 int n = files.Length;
                 if (n > 1) Toast.Status(job, $"{op.Label}… 0 de {n}", Path.GetFileName(files[0]));
                 canceled = await Each(op, files, p, job, outputs, errors,
-                    (d, f) => { if (n > 1) _ = ui.BeginInvoke(() => Toast.Status(job, $"{op.Label}… {d} de {n}", Path.GetFileName(f))); });
+                    (d, f) => { if (n > 1) _ = ui.BeginInvoke(() => Toast.Status(job, $"{op.Label}… {d} de {n}", Path.GetFileName(f))); }, pairs);
             }
         }
         finally
         {
             Paths.Leave();
             Job.Current = null;
+            Toast.Finish(job);
             if (p.TryGetValue("_tmp", out var tmp)) Paths.TryDelete(tmp);
             if (pwTmp != null) Paths.TryDelete(pwTmp);
             _ = Application.Current.Dispatcher.BeginInvoke(Trim, DispatcherPriority.ApplicationIdle);
         }
 
-        if (op.Show == null) History.Add(op.Label, originals, outputs);
+        // Tamanhos de antes e depois (medidos antes de o original sair do lugar) e, se a pessoa pediu, o novo no lugar do original.
+        string sizes = "";
+        bool replaced = false;
+        var extra = new List<string>();
+        if (!canceled && errors.Count == 0 && op.Show == null && outputs.Count > 0)
+        {
+            // Dividir ao lado do original devolve só a primeira parte, e HTML para Markdown cria também a pasta das imagens:
+            // o resto do que o trabalho criou (nomes que ele reservou) conta na medida e no registro.
+            extra = job.Companions.Select(c => c.TrimEnd('\\')).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(c => (File.Exists(c) || Directory.Exists(c)) && !originals.Contains(c, StringComparer.OrdinalIgnoreCase)
+                    && !outputs.Any(o => string.Equals(o.TrimEnd('\\'), c, StringComparison.OrdinalIgnoreCase) || c.StartsWith(o.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))).ToList();
+            sizes = Sizes(originals, outputs.Concat(extra).ToList());
+            if (Config.Now.ReplaceOriginal && op.Whole) replaced = Replace(originals, files, pairs, outputs);
+        }
+        if (op.Show == null) History.Add(op.Label, originals, replaced ? outputs : outputs.Concat(extra));
         if (canceled) { Toast.Show("Cancelado", outputs.Count > 0 ? $"{outputs.Count} já estavam prontos" : what, outputs.FirstOrDefault()); return; }
-        if (op.Show != null && errors.Count == 0) { Toast.Hide(); op.Show(string.Join("\n", outputs)); return; }
+        if (op.Show != null && errors.Count == 0) { Toast.Close(); op.Show(string.Join("\n", outputs)); return; }
         if (errors.Count == 0)
         {
             if (outputs.Count == 0) { Toast.Show("Nada a fazer", "Os arquivos já estavam assim."); return; }
-            Toast.Done("Pronto", job.Warnings.TryPeek(out var warning) ? warning : outputs.Count == 1 ? Path.GetFileName(outputs[0].TrimEnd('\\')) : $"{outputs.Count} arquivos criados", outputs[0], UndoFor(outputs.Concat(job.Companions).ToList(), originals, started));
+            if ((DateTime.Now - started).TotalSeconds >= Chime.AfterSeconds + 2) Chime.Play();
+            var text = job.Warnings.TryPeek(out var warning) ? warning
+                : (outputs.Count == 1 ? Path.GetFileName(outputs[0].TrimEnd('\\')) : Tr.T($"{outputs.Count} arquivos criados"))
+                  + (sizes.Length > 0 ? " · " + sizes : "") + (replaced ? " · " + Tr.T("original na Lixeira") : "");
+            // Com o original na Lixeira, "Desfazer" apagaria o único arquivo que sobrou: quem quiser voltar restaura da Lixeira.
+            Toast.Done("Pronto", text, outputs[0], replaced ? null : UndoFor(outputs.Concat(job.Companions).ToList(), originals, started), outputs.ToArray());
             if (Config.Now.RevealWhenDone) Toast.Reveal(outputs[0]);
         }
         else if (outputs.Count > 0)
             Toast.Show($"{outputs.Count} prontos, {errors.Count} com erro", errors[0], outputs[0], error: true);
         else
             Toast.Show("Não deu certo", errors[0], error: true);
+    }
+
+    /// "4,2 MB → 1,1 MB": só quando dá para comparar (um resultado, ou um para cada original, todos arquivos).
+    internal static string Sizes(string[] inputs, List<string> outputs)
+    {
+        try
+        {
+            if (outputs.Count != 1 && outputs.Count != inputs.Length) return "";
+            if (inputs.Any(i => !File.Exists(i)) || outputs.Any(o => !File.Exists(o))) return "";
+            long before = inputs.Sum(i => new FileInfo(i).Length), after = outputs.Sum(o => new FileInfo(o).Length);
+            return before > 0 && after > 0 ? $"{Dialogs.Human(before)} → {Dialogs.Human(after)}" : "";
+        }
+        catch { return ""; }
+    }
+
+    /// Manda um arquivo ou pasta para a Lixeira (trocável nos testes).
+    internal static Func<string, bool> Recycle = path =>
+    {
+        try
+        {
+            if (File.Exists(path)) Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+            else if (Directory.Exists(path)) Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(path, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+            else return false;
+            return true;
+        }
+        catch (Exception ex) { Log.Write("lixeira: " + ex.Message); return false; }
+    };
+
+    internal static Func<string, bool> HasRecycleBin = path =>
+    {
+        try { var root = Path.GetPathRoot(Path.GetFullPath(path)); return !string.IsNullOrEmpty(root) && !root.StartsWith(@"\\") && new DriveInfo(root).DriveType == DriveType.Fixed; }
+        catch { return false; }
+    };
+
+    /// "Pôr o arquivo novo no lugar do original": o original vai para a Lixeira e o novo fica com o nome dele.
+    /// Só troca o que é seguro trocar: um arquivo novo para aquele original, na mesma pasta e do mesmo tipo
+    /// (imagem por imagem, vídeo por vídeo); vídeo que virou MP3 ou Word que virou PDF ficam os dois.
+    internal static bool Replace(string[] originals, string[] files, List<(string src, string dst)> pairs, List<string> outputs)
+    {
+        bool any = false;
+        foreach (var (src, dst) in pairs)
+        {
+            try
+            {
+                int i = Array.FindIndex(files, f => string.Equals(f, src, StringComparison.OrdinalIgnoreCase));
+                if (i < 0 || !string.Equals(originals[i], src, StringComparison.OrdinalIgnoreCase)) continue; // PDF com senha: o que foi usado era uma cópia
+                var original = originals[i];
+                if (string.Equals(original, dst, StringComparison.OrdinalIgnoreCase) || !File.Exists(original) || !File.Exists(dst)) continue;
+                var dir = Path.GetDirectoryName(original)!;
+                if (!string.Equals(dir, Path.GetDirectoryName(dst), StringComparison.OrdinalIgnoreCase)) continue;
+                var type = Paths.TypeKey(Path.GetExtension(original));
+                if (type.Length == 0 || type != Paths.TypeKey(Path.GetExtension(dst))) continue;
+                if (pairs.Count(x => string.Equals(x.src, src, StringComparison.OrdinalIgnoreCase)) != 1) continue;
+                // Pendrive e pasta de rede não têm Lixeira: lá o Windows apagaria de vez, então os dois ficam.
+                if (!HasRecycleBin(original)) continue;
+                if (!Recycle(original)) continue;
+                any = true; // daqui em diante o novo é o único que existe, mesmo que não dê para pôr o nome do original nele
+                var final = dst;
+                var named = Path.Combine(dir, Path.GetFileNameWithoutExtension(original) + Path.GetExtension(dst));
+                if (!string.Equals(named, dst, StringComparison.OrdinalIgnoreCase) && !File.Exists(named) && !Directory.Exists(named)) { File.Move(dst, named); final = named; }
+                int at = outputs.IndexOf(dst);
+                if (at >= 0) outputs[at] = final;
+            }
+            catch (Exception ex) { Log.Write("substituir o original: " + ex.Message); }
+        }
+        return any;
     }
 
     /// "Desfazer" do aviso: manda para a Lixeira só o que este trabalho criou (arquivo ou pasta novos, que não são
@@ -487,15 +681,15 @@ static class App
         if (made.Count == 0) return null;
         return () =>
         {
+            // Entre o aviso e o clique o original pode ter sido apagado ou movido: aí o novo é o único que existe e fica.
+            if (inputs.Any(i => !File.Exists(i.TrimEnd('\\')) && !Directory.Exists(i.TrimEnd('\\'))))
+            {
+                Toast.Show("Não dá para desfazer", "O original saiu do lugar; o arquivo novo ficou onde está.");
+                return;
+            }
             int ok = 0;
             foreach (var m in made)
-                try
-                {
-                    if (File.Exists(m)) Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(m, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
-                    else if (Directory.Exists(m)) Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(m, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
-                    ok++;
-                }
-                catch (Exception ex) { Log.Write("desfazer: " + ex.Message); }
+                if (Recycle(m)) ok++;
             Toast.Show("Desfeito", ok == 1 ? "O arquivo novo foi para a Lixeira." : $"{ok} arquivos novos foram para a Lixeira.");
         };
     }
@@ -543,7 +737,7 @@ static class App
     /// Devolve true se foi cancelado. Os resultados saem na ordem dos arquivos.
     public static Task<bool> EachPublic(Op op, string[] files, P p, Job job, List<string> outputs, List<string> errors) => Each(op, files, p, job, outputs, errors);
 
-    static async Task<bool> Each(Op op, string[] files, P p, Job job, List<string> outputs, List<string> errors, Action<int, string>? onDone = null)
+    static async Task<bool> Each(Op op, string[] files, P p, Job job, List<string> outputs, List<string> errors, Action<int, string>? onDone = null, List<(string src, string dst)>? pairs = null)
     {
         int n = files.Length, done = 0;
         bool canceled = false;
@@ -572,7 +766,7 @@ static class App
             }
         })).ToArray();
         await Task.WhenAll(tasks);
-        foreach (var r in results) if (r != null) outputs.Add(r);
+        for (int i = 0; i < n; i++) if (results[i] is { } r) { outputs.Add(r); pairs?.Add((files[i], r)); }
         return canceled;
     }
 
@@ -595,6 +789,8 @@ static class App
         int cores = Environment.ProcessorCount;
         var kinds = files.Select(Catalog.KindOf).Distinct().ToList();
         if (kinds.Contains(Kind.Video)) return 1;
+        // Documentos esperam juntos para ir num Office ou LibreOffice só (quantos programas abrem continua limitado lá).
+        if (kinds.Count == 1 && kinds[0] is Kind.Doc or Kind.Sheet or Kind.Slides && (Office.Ok || files.All(f => MsOffice.Takes(f, "pdf")))) return kinds[0] == Kind.Doc ? 12 : 6;
         if (kinds.Any(k => k is Kind.Doc or Kind.Slides or Kind.Sheet or Kind.Csv or Kind.Pdf or Kind.Epub or Kind.Html or Kind.Markdown or Kind.Text)) return 2;
         if (kinds.All(k => k is Kind.Image or Kind.Svg or Kind.Audio or Kind.Subtitle)) return Math.Clamp(cores / 2, 2, 8);
         return 2;
@@ -683,16 +879,14 @@ static class App
     {
         var existing = Application.Current.Windows.OfType<SettingsWindow>().FirstOrDefault();
         if (existing != null) { existing.Activate(); return; }
-        var language = Tr.Code;
-        if (new SettingsWindow().ShowDialog() == true)
+        // Cada mudança vale na hora; o idioma refaz o ícone da bandeja e a roda.
+        SettingsWindow.LanguageChanged = () =>
         {
-            if (language != Tr.Code)
-            {
-                tray.Dispose(); BuildTray();
-                Tr.Window(wheel); Toast.LanguageChanged();
-            }
-            pauseItem.Checked = Config.Now.Paused;
-        }
+            tray.Dispose(); BuildTray();
+            Tr.Window(wheel); Toast.LanguageChanged();
+        };
+        new SettingsWindow().ShowDialog();
+        pauseItem.Checked = Config.Now.Paused;
     }
 
     static void BuildTray()
@@ -716,6 +910,8 @@ static class App
         updateItem = new WF.ToolStripMenuItem(Tr.T("Atualizar o Mexerica")) { Visible = false, Font = new System.Drawing.Font(WF.Control.DefaultFont, System.Drawing.FontStyle.Bold) };
         updateItem.Click += (_, _) => _ = Updater.InstallOffered();
         if (offeredVersion != null) OfferUpdate(offeredVersion);
+        var copied = new WF.ToolStripMenuItem(Tr.T("Converter o que foi copiado…"));
+        copied.Click += (_, _) => OpenCopied();
         var recent = new WF.ToolStripMenuItem(Tr.T("Conversões recentes…"));
         recent.Click += (_, _) => HistoryWindow.ShowOne();
         var log = new WF.ToolStripMenuItem(Tr.T("Abrir registro de erros"));
@@ -729,7 +925,7 @@ static class App
         };
         var quit = new WF.ToolStripMenuItem(Tr.T("Sair"));
         quit.Click += (_, _) => Quit();
-        menu.Items.AddRange(new WF.ToolStripItem[] { updateItem, help, testFolder, recent, settings, pauseItem, auto, new WF.ToolStripSeparator(), check, log, quit });
+        menu.Items.AddRange(new WF.ToolStripItem[] { updateItem, help, testFolder, recent, copied, settings, pauseItem, auto, new WF.ToolStripSeparator(), check, log, quit });
         tray = new WF.NotifyIcon { Icon = MakeIcon(), Text = Config.Now.Paused ? Tr.T("Mexerica (pausado)") : "Mexerica", Visible = true, ContextMenuStrip = menu };
         // Clique simples abre o mesmo menu do botão direito (sem mensagem no canto da tela).
         // Espera o tempo do clique duplo: clique duplo abre as Configurações e não deve piscar o menu antes.

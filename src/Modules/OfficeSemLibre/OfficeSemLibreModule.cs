@@ -24,7 +24,7 @@ sealed class OfficeSemLibreModule : Module
     public override IEnumerable<string> Inputs => RenderInputs.Concat(OoxmlConverter.Variants.Keys).Append("pdf").Distinct();
     public override bool Available => File.Exists(Path.Combine(AppContext.BaseDirectory, "tools", "rhwp", "rhwp.exe"));
     // Planilha → CSV/TSV fica sempre com o gravador próprio: o do LibreOffice grava sem BOM e com o número como aparece.
-    public override bool Overrides(string inExt, string outExt) => !Office.Ok
+    public override bool Overrides(string inExt, string outExt) => !Office.Ok && !MsOffice.Takes("x." + inExt, outExt)
         || Sheets.Contains(inExt) && outExt is "csv" or "tsv"
         || inExt is "csv" or "tsv" && outExt is "xlsx" or "ods" or "pdf";
 

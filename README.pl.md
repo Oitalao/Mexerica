@@ -80,15 +80,21 @@ Ustawienia otwiera się podwójnym kliknięciem ikony Mexerica obok zegara albo 
 
 | Funkcja | Do czego służy | Gdzie jest |
 |---|---|---|
-| **Obserwowane foldery** | Wszystko, co trafi do folderu, jest konwertowane samo. Np.: każde zdjęcie HEIC, które trafi do Pobranych, staje się JPG. Może też kompresować to, co przekracza rozmiar (np. PDF powyżej 4 MB), albo konwertować i kompresować; pliki już obecne w folderze też są uwzględniane | Ustawienia → Foldery → Obserwowane foldery → **Wybierz…** → **Dodaj folder…**, wybierz format i zapisz |
-| **Ostatnie konwersje** | Lista tego, co zostało zrobione, z wyszukiwaniem, miniaturami i przyciskami do otwarcia, otwarcia innym programem lub pokazania w folderze | Prawy przycisk na ikonie → **Ostatnie konwersje…** |
-| **Dostosuj koło** | Ukryć to, czego nie używasz, i zmienić kolejność wycinków | Ustawienia → Wygląd koła → **Dostosuj…** |
-| **Ustawienia wstępne** | Twój własny wycinek na kole. Np.: "Strona" = JPG, jakość 80, do 1600 px, bez lokalizacji; albo "Lekki MP3" | W tym samym oknie: **Nowe ustawienie wstępne…** |
-| **Motyw i przezroczystość** | Koło jasne, ciemne lub takie jak Windows, bardziej lub mniej przezroczyste | Ustawienia → Wygląd koła → Motyw i Nieprzezroczystość |
+| **Obserwowane foldery** | Wszystko, co trafi do folderu, jest konwertowane samo. Np.: każde zdjęcie HEIC, które trafi do Pobranych, staje się JPG. Może też kompresować to, co przekracza rozmiar (np. PDF powyżej 4 MB), albo konwertować i kompresować; pliki już obecne w folderze też są uwzględniane | Ustawienia → Obserwowane foldery → **Dodaj folder…** |
+| **Ostatnie konwersje** | Lista tego, co zostało zrobione, z wyszukiwaniem, miniaturami i przyciskami do otwarcia, otwarcia innym programem, pokazania w folderze lub cofnięcia (nowy plik trafia do Kosza) | Prawy przycisk na ikonie → **Ostatnie konwersje…** |
+| **Dostosuj koło** | Przeciągać wycinki w dowolne miejsce i ukrywać to, czego nie używasz | Ustawienia → Koło |
+| **Ustawienia wstępne** | Twój własny wycinek na kole. Np.: "Strona" = JPG, jakość 80, do 1600 px, bez lokalizacji; albo "Lekki MP3" | Ustawienia → Ustawienia wstępne → **Nowe ustawienie wstępne…** |
+| **Wycinek narzędzia** | Narzędzie z już wybranymi ustawieniami, bez otwierania okna. Np.: "Kompresuj PDF do 4 MB" | W oknie narzędzia: **Zapisz jako segment…** |
+| **Powtórz** | Ponownie wykonać ostatnią konwersję lub narzędzie na bieżących plikach, z tymi samymi ustawieniami | Koło Akcje → **Powtórz** |
+| **Skopiowana zawartość** | Skonwertować skopiowany obraz lub zrzut ekranu | Bez zaznaczania czegokolwiek naciśnij **Ctrl + Shift + Spacja**; albo prawy przycisk na ikonie → **Konwertuj skopiowaną zawartość…** |
+| **Folder według typu i zastąpienie oryginału** | Wysyłać każdy typ nowego pliku (obraz, wideo, audio, PDF, dokument) do osobnego folderu; albo zastąpić oryginał nowym plikiem, a oryginał przenieść do Kosza | Ustawienia → Nowe pliki |
+| **Przenoszenie ustawień** | Wyeksportować i zaimportować wszystko na inny komputer; Mexerica automatycznie zapisuje też jedną kopię dziennie | Ustawienia → Ogólne → Twoje ustawienia |
+| **Word, Excel i PowerPoint** | Gdy Microsoft Office jest zainstalowany, jego pliki konwertuje sam Office; w przeciwnym razie LibreOffice | Automatycznie |
+| **Motyw i przezroczystość** | Koło jasne, ciemne lub takie jak Windows, bardziej lub mniej przezroczyste | Ustawienia → Koło → Wygląd |
 | **Koło z kilkoma stronami** | Gdy opcji jest dużo, koło ma więcej niż jedną stronę | **Tab** lub kółko myszy przy otwartym kole |
 | **Prosto z przeglądarki** | Skonwertować obraz lub plik ze strony bez pobierania go wcześniej | Przeciągnij obraz lub link ze strony, naciśnij **Spację** i upuść na opcji. Plik trafi do Pobranych |
-| **Język** | Portugalski, angielski, hiszpański, francuski, niemiecki, włoski, japoński, koreański, chiński, rosyjski, polski, hindi i arabski. Mexerica otwiera się po portugalsku | **Configurações** (Ustawienia) → **Idioma** (Język) |
-| **Aktualizacje** | Powiadomienie obok zegara, gdy wyjdzie nowa wersja; jedno kliknięcie aktualizuje. Pobrany plik jest sprawdzany (SHA-256) przed instalacją | Ustawienia → Aktualizacje (sprawdź teraz lub wyłącz powiadomienie) |
+| **Język** | Portugalski, angielski, hiszpański, francuski, niemiecki, włoski, japoński, koreański, chiński, rosyjski, polski, hindi i arabski. Mexerica otwiera się po portugalsku | **Configurações** (Ustawienia) → **Geral** (Ogólne) |
+| **Aktualizacje** | Powiadomienie obok zegara, gdy wyjdzie nowa wersja; jedno kliknięcie aktualizuje. Pobrany plik jest sprawdzany (SHA-256) przed instalacją | Ustawienia → Ogólne → Aktualizacje (sprawdź teraz lub wyłącz powiadomienie) |
 | **Sprawdź integralność programu** | Sprawdza, czy narzędzia (FFmpeg, Ghostscript, qpdf, ExifTool, LibreOffice), menu prawego przycisku i folder danych działają prawidłowo | Prawy przycisk na ikonie → **Sprawdź integralność programu…** |
 | **Wiersz poleceń** | Wszystko, co potrafi koło, z wiersza poleceń lub w skryptach | Zobacz [Wiersz poleceń](#wiersz-poleceń) |
 | **Sztuczna inteligencja w wierszu poleceń** | Jeśli Claude Code lub Codex są zainstalowane, Mexerica udostępnia im aktualizowany z każdą wersją przewodnik po poleceniu `mexerica`, aby korzystały z Mexeriki zamiast instalować inne programy | Automatycznie; odinstalowanie Mexeriki usuwa przewodnik |

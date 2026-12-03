@@ -380,7 +380,7 @@ static class PdfExtras
 
     public static P? AskOcr(string[] files)
     {
-        if (OcrOk || Form.Headless != null) return P.None;
+        if (OcrOk || Form.Headless != null) { Form.Used = true; return P.None; } // sem janela: Repetir pode refazer
         if (Tr.Box("Instale o reconhecimento de texto em português em Configurações → Hora e idioma → Idioma → Português → Opções de idioma. Abrir as configurações agora?", "OCR",
             System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Information) == System.Windows.MessageBoxResult.Yes)
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:regionlanguage") { UseShellExecute = true });

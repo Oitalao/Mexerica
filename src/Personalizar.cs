@@ -23,6 +23,47 @@ sealed class Preset
     public bool StripMetadata { get; set; }       // imagem: tirar EXIF, GPS etc.
 }
 
+/// Fatia da pessoa na roda Ferramentas: uma ferramenta (Comprimir, Carimbar…) com os ajustes já escolhidos.
+sealed class ToolPreset
+{
+    public string Name { get; set; } = "";   // o que aparece na fatia
+    public string Group { get; set; } = "";  // tipo de arquivo (Pdf, Image…), como em WheelCustom.Group
+    public string Tool { get; set; } = "";   // rótulo da ferramenta
+    public Dictionary<string, string> Params { get; set; } = new();
+}
+
+/// A última operação feita, para repetir em outros arquivos sem abrir a janela de ajustes.
+sealed class LastOp
+{
+    public string Mode { get; set; } = "";
+    public string Label { get; set; } = "";
+    public string Group { get; set; } = "";  // tipo de arquivo em que foi feita: "Tamanho" de imagem não é o "Tamanho" de vídeo
+    public Dictionary<string, string> Params { get; set; } = new();
+}
+
+/// O que se guarda dos ajustes de uma janela: nada que seja só daqueles arquivos, e nunca senha.
+static class Memory
+{
+    public static bool Keeps(string key) =>
+        key is not ("nome" or "ordem" or "intervalos" or "arquivos" or "t" or "fatia" or "nao_perguntar") && !key.StartsWith("senha", StringComparison.OrdinalIgnoreCase) && !key.StartsWith('_');
+    public static bool Secret(IEnumerable<string> keys) => keys.Any(k => k.StartsWith("senha", StringComparison.OrdinalIgnoreCase));
+    /// fixedSlice: fatia guardada ou Repetir, em que os intervalos de páginas fazem parte do pedido ("tirar as páginas 1-3").
+    public static Dictionary<string, string> Clean(IEnumerable<KeyValuePair<string, string>>? values, bool fixedSlice = false) =>
+        (values ?? Array.Empty<KeyValuePair<string, string>>()).Where(v => v.Key != null && v.Value != null && (Keeps(v.Key) || (fixedSlice && v.Key == "intervalos"))).GroupBy(v => v.Key).ToDictionary(g => g.Key, g => g.First().Value);
+    public static P ToP(Dictionary<string, string> values) { var p = new P(); foreach (var (k, v) in values) p[k] = v; return p; }
+
+    /// Responde a janela de ajuste da ferramenta com os valores guardados, sem abri-la: passa pelo mesmo código da janela,
+    /// que acerta o que ela acerta depois do "Fazer" (ex.: "Outro" tamanho vira o número digitado).
+    public static P? Answer(Op tool, string[] files, Dictionary<string, string> values)
+    {
+        if (tool.Ask == null) return ToP(values);
+        var before = Form.TestAnswer;
+        Form.TestAnswer = f => { f.Validate(ToP(values)); return f.Values; };
+        try { return tool.Ask(files); }
+        finally { Form.TestAnswer = before; }
+    }
+}
+
 /// Ordem das fatias, fatias escondidas e predefinições, por tipo de arquivo.
 static class WheelCustom
 {
@@ -42,42 +83,146 @@ static class WheelCustom
         return g.Count == 1 ? g[0] : null;
     }
 
+    /// Chave da ordem e do esconder: por roda e tipo de arquivo; a roda de Ações é uma só para todos os tipos.
+    public static string Key(Mode mode, string group) => mode == Mode.Actions ? "Actions" : $"{mode}:{group}";
+
+    /// Ferramentas que devolvem o arquivo inteiro de outro jeito (ver Op.Whole). Cortar, Dividir, Quadro, Extrair,
+    /// Tarjar, Senha e as demais ficam de fora: o original continua sendo outra coisa.
+    static readonly string[] WholeTools = { "Comprimir", "Tamanho", "Girar", "Recortar", "Fundo", "Normalizar", "Canais", "OCR", "PDF/A" };
+
     /// Acrescenta predefinições e aplica ordem e esconder.
     public static List<Op> Apply(Mode mode, string[] files, List<Op> ops)
     {
         var c = Config.Now;
-        if (files.Length == 0 || CommonGroup(files) is not string g) return ops;
+        string? g = mode == Mode.Actions ? "" : files.Length == 0 ? null : CommonGroup(files);
+        foreach (var o in ops) { o.Mode = mode; o.Group = g ?? ""; o.Whole = mode == Mode.Convert || (mode == Mode.Tools && WholeTools.Contains(o.Label)); }
+        if (mode == Mode.Actions && Repeat(files) is { } again) ops.Insert(0, again);
+        if (g == null) return ops;
+        if (mode == Mode.Tools)
+        {
+            var mine = new List<Op>();
+            foreach (var t in c.ToolPresets.Where(t => t.Group == g))
+            {
+                var tool = ops.FirstOrDefault(o => o.Label == t.Tool);
+                if (tool == null || mine.Any(o => o.Label == t.Name) || ops.Any(o => o.Label == t.Name)) continue;
+                var fixedValues = t.Params;
+                mine.Add(new Op { Label = t.Name, Sub = t.Tool, Fixed = true, Ask = fs => Memory.Answer(tool, fs, fixedValues), One = tool.One, All = tool.All, Show = tool.Show, Mode = mode, Group = g, Whole = tool.Whole });
+            }
+            ops.InsertRange(0, mine);
+        }
         if (mode == Mode.Convert)
         {
             // As predefinições da pessoa vêm primeiro (ficam no primeiro lado da roda), a não ser que ela mude a ordem.
-            var mine = c.Presets.Where(p => p.Group == g).Select(p => { var pr = p; return new Op { Label = pr.Name, Sub = "predefinição", One = (f, _) => Presets.Run(f, pr) }; }).ToList();
+            var mine = c.Presets.Where(p => p.Group == g).Select(p => { var pr = p; return new Op { Label = pr.Name, Sub = "predefinição", One = (f, _) => Presets.Run(f, pr), Mode = mode, Group = g, Whole = true }; }).ToList();
             ops.InsertRange(0, mine);
         }
-        var key = $"{mode}:{g}";
+        var key = Key(mode, g);
         if (c.WheelHidden.TryGetValue(key, out var hidden) && hidden.Count > 0)
             ops = ops.Where(o => !hidden.Contains(o.Label)).ToList();
         if (c.WheelOrder.TryGetValue(key, out var order) && order.Count > 0)
-            ops = ops.Select((o, i) => (o, i)).OrderBy(x => Rank(order, x.o.Label, x.i, c)).Select(x => x.o).ToList();
+            ops = Sort(ops, o => o.Label, order, c);
+        // Mais usadas primeiro: quem tem mais usos passa à frente; entre iguais vale a ordem que já estava.
+        if (c.WheelByUse && c.WheelUse.Count > 0)
+            ops = ops.Select((o, i) => (o, i)).OrderByDescending(x => x.o.Replay ? int.MaxValue : c.WheelUse.TryGetValue(UseKey(x.o), out var n) ? n : 0).ThenBy(x => x.i).Select(x => x.o).ToList();
         return ops;
     }
 
-    /// Posição na roda: a da ordem salva; fora dela, predefinição nova vai para o começo e o resto para o fim.
-    public static int Rank(List<string> order, string label, int index, Config c)
+    public static string UseKey(Op op) => Key(op.Mode, op.Group) + "|" + op.Label;
+
+    /// A fatia Repetir (roda Ações): a última operação, com os mesmos ajustes, quando ela vale para estes arquivos.
+    static Op? Repeat(string[] files)
     {
-        var j = order.IndexOf(label);
-        if (j >= 0) return j;
-        return c.Presets.Any(p => p.Name == label) ? -1000 + index : order.Count + index;
+        var last = Config.Now.RepeatSlice ? Config.Now.Last : null;
+        if (last == null || files.Length == 0 || !Enum.TryParse<Mode>(last.Mode, out var mode) || mode == Mode.Actions) return null;
+        // Ferramenta de mesmo nome muda de um tipo para outro (Tamanho de imagem e de vídeo): só repete no mesmo tipo,
+        // e nunca o que foi feito numa seleção de tipos misturados.
+        if (mode == Mode.Tools && (string.IsNullOrEmpty(last.Group) || CommonGroup(files) != last.Group)) return null;
+        Op? target;
+        try { target = Catalog.For(mode, files).FirstOrDefault(o => o.Label == last.Label); }
+        catch { return null; }
+        if (target == null || target.Ui != null) return null;
+        var values = last.Params;
+        return new Op
+        {
+            Label = "Repetir", Sub = target.Label, Replay = true, Mode = Mode.Actions, Whole = target.Whole,
+            Ask = target.Fixed ? target.Ask : _ => Memory.ToP(values), One = target.One, All = target.All, Show = target.Show,
+        };
     }
 
-    /// Exemplos para a janela de personalizar: um arquivo fictício de cada tipo.
-    public static readonly (string name, string sample)[] Samples =
+    /// Põe na ordem salva. O que a ordem salva não conhece fica no lugar natural: predefinição nova no começo; o resto logo
+    /// depois do vizinho que vem antes dele na roda padrão (um PNG mostra JPG onde um JPG mostra PNG, não no fim da roda).
+    public static List<T> Sort<T>(List<T> natural, Func<T, string> label, List<string> order, Config c)
     {
-        ("Imagens", "x.jpg"), ("SVG", "x.svg"), ("Vídeo", "x.mp4"), ("Áudio", "x.mp3"), ("PDF", "x.pdf"),
-        ("Word e documentos", "x.docx"), ("Planilhas", "x.xlsx"), ("CSV", "x.csv"), ("Apresentações", "x.pptx"),
-        ("Texto", "x.txt"), ("Markdown", "x.md"), ("Páginas HTML", "x.html"), ("E-books", "x.epub"),
-        ("Legendas", "x.srt"), ("Compactados", "x.zip"), ("Dados (JSON, YAML…)", "x.json"),
-        ("Fontes", "x.ttf"), ("Modelos 3D", "x.glb"), ("Mapas", "x.geojson"), ("CAD", "x.dxf"), ("E-mail", "x.eml"),
+        var left = natural.ToList();
+        var result = new List<T>();
+        foreach (var l in order)
+        {
+            int i = left.FindIndex(x => label(x) == l);
+            if (i >= 0) { result.Add(left[i]); left.RemoveAt(i); }
+        }
+        int presets = 0;
+        for (int n = 0; n < natural.Count; n++)
+        {
+            var x = natural[n];
+            if (!left.Contains(x)) continue;
+            if (c.Presets.Any(p => p.Name == label(x)) || c.ToolPresets.Any(p => p.Name == label(x))) { result.Insert(presets++, x); continue; }
+            int at = 0;
+            for (int j = n - 1; j >= 0; j--)
+            {
+                int r = result.IndexOf(natural[j]);
+                if (r >= 0) { at = r + 1; break; }
+            }
+            result.Insert(at, x);
+        }
+        return result;
+    }
+
+    /// Exemplos para personalizar a roda: um arquivo fictício de cada tipo e outro do mesmo tipo com extensão diferente
+    /// (um JPG não mostra a fatia JPG; com os dois, a lista tem todas as fatias que o tipo pode mostrar).
+    public static readonly (string name, string sample, string? other)[] Samples =
+    {
+        ("Imagens", "x.jpg", "x.png"), ("SVG", "x.svg", null), ("Vídeo", "x.mp4", "x.mov"), ("Áudio", "x.mp3", "x.wav"), ("PDF", "x.pdf", null),
+        ("Word e documentos", "x.docx", "x.odt"), ("Planilhas", "x.xlsx", "x.ods"), ("CSV", "x.csv", "x.tsv"), ("Apresentações", "x.pptx", "x.odp"),
+        ("Texto", "x.txt", null), ("Markdown", "x.md", null), ("Páginas HTML", "x.html", null), ("E-books", "x.epub", null),
+        ("Legendas", "x.srt", "x.vtt"), ("Compactados", "x.zip", "x.tar"), ("Dados (JSON, YAML…)", "x.json", "x.yaml"),
+        ("Fontes", "x.ttf", "x.otf"), ("Modelos 3D", "x.glb", "x.stl"), ("Mapas", "x.geojson", "x.kml"), ("CAD", "x.dxf", null), ("E-mail", "x.eml", null),
     };
+
+    /// Todas as fatias que a roda pode mostrar para um tipo, na ordem padrão (sem a ordem nem o esconder da pessoa).
+    public static List<Op> Natural(Mode mode, string sample)
+    {
+        var saved = Config.Now;
+        try
+        {
+            var plain = saved.Clone(); plain.WheelOrder = new(); plain.WheelHidden = new(); plain.WheelByUse = false; plain.Last = null;
+            Config.Override(plain);
+            Modules.Listing = true;
+            List<Op> List(params string[] names) => Catalog.For(mode, names.Select(n => Path.Combine(Path.GetTempPath(), n)).ToArray()).GroupBy(o => o.Label).Select(g => g.First()).ToList();
+            var ops = List(sample);
+            // Acrescenta o que só outra lista tem, logo depois da fatia que vem antes dela nessa lista.
+            void Merge(List<Op> more)
+            {
+                for (int i = 0; i < more.Count; i++)
+                {
+                    if (ops.Any(o => o.Label == more[i].Label)) continue;
+                    int at = 0;
+                    for (int j = i - 1; j >= 0; j--)
+                    {
+                        int r = ops.FindIndex(o => o.Label == more[j].Label);
+                        if (r >= 0) { at = r + 1; break; }
+                    }
+                    ops.Insert(at, more[i]);
+                }
+            }
+            if (mode == Mode.Actions) return ops;
+            var other = Samples.FirstOrDefault(s => s.sample == sample).other;
+            if (other != null && Group(other) == Group(sample)) Merge(List(other));
+            // Ferramentas que só aparecem com vários arquivos de uma vez (Juntar, Colagem).
+            if (mode == Mode.Tools) Merge(List(sample, "y" + Path.GetExtension(sample)));
+            return ops;
+        }
+        finally { Config.Override(saved); Modules.Listing = false; }
+    }
 }
 
 /// Executa uma predefinição.
@@ -140,124 +285,6 @@ static class Presets
     }
 }
 
-/// Janela "Personalizar a roda": ordem e visibilidade das fatias por tipo de arquivo, e predefinições.
-sealed class CustomizeWindow : Window
-{
-    readonly Config c;
-    readonly ComboBox kindBox, modeBox;
-    readonly StackPanel list = new(), presetList = new();
-
-    public static bool Ask(Window owner, Config c)
-    {
-        var window = new CustomizeWindow(c) { Owner = owner };
-        if (window.ShowDialog() != true) return false;
-        c.WheelOrder = window.c.WheelOrder; c.WheelHidden = window.c.WheelHidden; c.Presets = window.c.Presets;
-        return true;
-    }
-
-    internal CustomizeWindow(Config cfg)
-    {
-        c = cfg.Clone();
-        Title = "Mexerica: personalizar a roda";
-        Width = 520; Height = Math.Min(560, SystemParameters.WorkArea.Height * 0.85); MinHeight = 360;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Ui.Dark(this);
-        var st = new StackPanel { Margin = new Thickness(22, 18, 22, 18) };
-        st.Children.Add(Ui.H("Fatias da roda"));
-        st.Children.Add(new TextBlock { Text = "Escolha o tipo de arquivo e a roda. Desmarque o que você não usa e mude a ordem com as setas: as primeiras ficam no primeiro lado.", Foreground = Ui.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
-        kindBox = Ui.Combo(WheelCustom.Samples.Select(s => (s.sample, s.name)), "x.jpg", _ => Fill());
-        modeBox = Ui.Combo(new[] { ("Convert", "Converter"), ("Tools", "Ferramentas") }, "Convert", _ => Fill());
-        st.Children.Add(Ui.Row("Tipo de arquivo", kindBox));
-        st.Children.Add(Ui.Row("Roda", modeBox));
-        st.Children.Add(list);
-        var reset = Ui.Button("Voltar ao padrão deste tipo", false);
-        reset.HorizontalAlignment = HorizontalAlignment.Left;
-        reset.Click += (_, _) => { c.WheelOrder.Remove(Key); c.WheelHidden.Remove(Key); Fill(); };
-        st.Children.Add(reset);
-
-        st.Children.Add(Ui.H("Predefinições"));
-        st.Children.Add(new TextBlock { Text = "Uma predefinição vira uma fatia a mais em Converter. Ex.: “Site” = JPG, qualidade 80, no máximo 1600 px, sem dados de GPS.", Foreground = Ui.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
-        st.Children.Add(presetList);
-        var add = Ui.Button("Nova predefinição…", false);
-        add.HorizontalAlignment = HorizontalAlignment.Left;
-        add.Click += (_, _) => { var p = PresetWindow.Ask(this, null); if (p != null) { c.Presets.Add(p); FillPresets(); Fill(); } };
-        st.Children.Add(add);
-
-        var ok = Ui.Button("Pronto", true);
-        ok.Click += (_, _) => DialogResult = true;
-        var cancel = Ui.Button("Cancelar", false);
-        cancel.Click += (_, _) => DialogResult = false;
-        st.Margin = new Thickness(22, 4, 22, 12);
-        Content = Ui.Scrolling(st, cancel, ok);
-        Fill(); FillPresets();
-    }
-
-    string Sample => (string)((ComboBoxItem)kindBox.SelectedItem).Tag;
-    Mode SelMode => Enum.Parse<Mode>((string)((ComboBoxItem)modeBox.SelectedItem).Tag);
-    string Key => $"{SelMode}:{WheelCustom.Group(Sample)}";
-
-    void Fill()
-    {
-        if (list == null || kindBox?.SelectedItem == null || modeBox?.SelectedItem == null) return;
-        list.Children.Clear();
-        List<string> labels;
-        var saved = Config.Now;
-        try
-        {
-            // Lista sem ordem nem esconder aplicados, para mostrar tudo o que existe para o tipo.
-            var plain = c.Clone(); plain.WheelOrder = new(); plain.WheelHidden = new();
-            Config.Override(plain);
-            Modules.Listing = true;
-            labels = Catalog.For(SelMode, new[] { Path.Combine(Path.GetTempPath(), Sample) }).Select(o => o.Label).Distinct().ToList();
-        }
-        finally { Config.Override(saved); Modules.Listing = false; }
-        c.WheelOrder.TryGetValue(Key, out var order);
-        if (order != null) labels = labels.Select((l, i) => (l, i)).OrderBy(x => WheelCustom.Rank(order, x.l, x.i, c)).Select(x => x.l).ToList();
-        c.WheelHidden.TryGetValue(Key, out var hidden);
-        if (labels.Count == 0) { list.Children.Add(new TextBlock { Text = "Nada para este tipo.", Foreground = Ui.Dim }); return; }
-        for (int i = 0; i < labels.Count; i++)
-        {
-            var l = labels[i]; int idx = i;
-            var row = new DockPanel { Margin = new Thickness(0, 1, 0, 1) };
-            var up = Ui.Button("↑", false); up.IsEnabled = i > 0; up.Padding = new Thickness(8, 2, 8, 2);
-            var down = Ui.Button("↓", false); down.IsEnabled = i < labels.Count - 1; down.Padding = new Thickness(8, 2, 8, 2);
-            up.Click += (_, _) => Move(labels, idx, -1);
-            down.Click += (_, _) => Move(labels, idx, 1);
-            DockPanel.SetDock(down, Dock.Right); DockPanel.SetDock(up, Dock.Right);
-            row.Children.Add(down); row.Children.Add(up);
-            row.Children.Add(Ui.Check(l, hidden == null || !hidden.Contains(l), v =>
-            {
-                if (!c.WheelHidden.TryGetValue(Key, out var h)) c.WheelHidden[Key] = h = new();
-                if (v) h.Remove(l); else if (!h.Contains(l)) h.Add(l);
-            }));
-            list.Children.Add(row);
-        }
-    }
-
-    void Move(List<string> labels, int i, int d)
-    {
-        var l = labels[i]; labels.RemoveAt(i); labels.Insert(i + d, l);
-        c.WheelOrder[Key] = labels.ToList();
-        Fill();
-    }
-
-    void FillPresets()
-    {
-        presetList.Children.Clear();
-        if (c.Presets.Count == 0) presetList.Children.Add(new TextBlock { Text = "Nenhuma ainda.", Foreground = Ui.Dim, Margin = new Thickness(0, 0, 0, 6) });
-        foreach (var p in c.Presets.ToList())
-        {
-            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
-            var rm = Ui.Button("Remover", false); rm.Click += (_, _) => { c.Presets.Remove(p); FillPresets(); Fill(); };
-            var ed = Ui.Button("Editar…", false); ed.Click += (_, _) => { var n = PresetWindow.Ask(this, p); if (n != null) { c.Presets[c.Presets.IndexOf(p)] = n; FillPresets(); Fill(); } };
-            DockPanel.SetDock(rm, Dock.Right); DockPanel.SetDock(ed, Dock.Right);
-            row.Children.Add(rm); row.Children.Add(ed);
-            row.Children.Add(new TextBlock { Text = $"{p.Name}  ·  {PresetWindow.Describe(p)}", Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
-            presetList.Children.Add(row);
-        }
-    }
-}
-
 /// Criar ou editar uma predefinição.
 sealed class PresetWindow : Window
 {
@@ -291,10 +318,12 @@ sealed class PresetWindow : Window
         Title = edit == null ? "Nova predefinição" : "Editar predefinição";
         Width = 470; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Ui.Dark(this);
-        var st = new StackPanel { Margin = new Thickness(22, 18, 22, 18) };
+        var st = new StackPanel { Margin = new Thickness(24, 20, 24, 18) };
+        st.Children.Add(new TextBlock { Text = edit == null ? "Nova predefinição" : "Editar predefinição", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Ui.Orange });
+        st.Children.Add(new TextBlock { Text = "Uma fatia a mais na roda Converter, já com estes ajustes.", Foreground = Ui.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 14) });
         var name = Ui.Text(p.Name, 170);
         name.MaxLength = 14;
-        st.Children.Add(Ui.Row("Nome na roda (curto)", name));
+        st.Children.Add(Ui.Row("Nome na roda", name, "É o que aparece escrito na fatia. Até 14 letras, para caber."));
         var fmtHost = new ContentControl();
         var qHost = new ContentControl();
         var sizeHost = new ContentControl();
@@ -315,9 +344,9 @@ sealed class PresetWindow : Window
         st.Children.Add(Ui.Row("Tipo de arquivo", Ui.Combo(new[] { ("Image", "Imagens"), ("Video", "Vídeo"), ("Audio", "Áudio") }, p.Group, v => { p.Group = v; p.MaxSide = 0; if (v != "Image") p.Quality = 0; Rebuild(); })));
         st.Children.Add(Ui.Row("Formato", fmtHost));
         st.Children.Add(Ui.Row("Qualidade", qHost));
-        st.Children.Add(Ui.Row("Tamanho máximo", sizeHost));
+        st.Children.Add(Ui.Row("Tamanho máximo", sizeHost, "Imagem ou vídeo maior que isto é reduzido, mantendo a proporção; o que já é menor fica do tamanho que está. Em imagem, a medida é a do lado maior; em vídeo, a altura."));
         var suffix = Ui.Text(p.Suffix, 170);
-        st.Children.Add(Ui.Row("Acrescentar ao nome", suffix));
+        st.Children.Add(Ui.Row("Acrescentar ao nome", suffix, "Texto posto no fim do nome do arquivo novo, para diferenciar do original. Ex.: com \"site\", foto.png vira foto (site).jpg. Vazio, fica só o nome original."));
         st.Children.Add(Ui.Check("Tirar metadados (local, câmera, data) das imagens", p.StripMetadata, v => p.StripMetadata = v));
         Rebuild();
         var ok = Ui.Button("Salvar", true);
@@ -325,6 +354,10 @@ sealed class PresetWindow : Window
         {
             p.Name = name.Text.Trim(); p.Suffix = suffix.Text.Trim();
             if (p.Name.Length == 0) { Tr.Box(this, "Dê um nome curto à predefinição.", "Mexerica"); return; }
+            // Nome igual ao de outra fatia confunde a roda e o menu do botão direito ("PNG" que faz JPG).
+            var sample = p.Group switch { "Video" => "x.mp4", "Audio" => "x.mp3", _ => "x.jpg" };
+            var taken = WheelCustom.Natural(Mode.Convert, sample).Select(o => o.Label).Where(l => edit == null || l != edit.Name);
+            if (taken.Any(l => string.Equals(l, p.Name, StringComparison.OrdinalIgnoreCase))) { Tr.Box(this, "Já existe uma fatia com esse nome. Use outro.", "Mexerica"); return; }
             DialogResult = true;
         };
         var cancel = Ui.Button("Cancelar", false);

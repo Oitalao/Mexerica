@@ -73,21 +73,21 @@ sealed class FolderWatcher : IDisposable
         path.Equals(OriginalsDir, StringComparison.OrdinalIgnoreCase) || path.StartsWith(OriginalsDir + "\\", StringComparison.OrdinalIgnoreCase);
 
     /// scan = arquivo que já estava lá (ou chegou dentro de uma pasta): não espera terminar de gravar e não refaz o que já foi feito.
-    void Enqueue(string path, bool scan)
+    Task? Enqueue(string path, bool scan)
     {
-        if (stop.IsCancellationRequested || InOriginals(path)) return;
+        if (stop.IsCancellationRequested || InOriginals(path)) return null;
         var name = Path.GetFileName(path);
-        if (name.StartsWith("~$") || name.StartsWith(".")) return;
+        if (name.StartsWith("~$") || name.StartsWith(".")) return null;
         if (Directory.Exists(path))
         {
             // Pasta inteira chegando: os arquivos de dentro não geram aviso próprio.
             if (w.Subfolders) _ = Task.Run(() => ScanDir(path));
-            return;
+            return null;
         }
-        if (ignore.Contains(Path.GetExtension(path).ToLowerInvariant())) return;
-        if (Ours(path)) return;
-        if (!pending.TryAdd(path, 0)) return;
-        _ = Task.Run(() => Process(path, scan));
+        if (ignore.Contains(Path.GetExtension(path).ToLowerInvariant())) return null;
+        if (Ours(path)) return null;
+        if (!pending.TryAdd(path, 0)) return null;
+        return Task.Run(() => Process(path, scan));
     }
 
     static (long, DateTime) Stamp(string path)
@@ -140,7 +140,7 @@ sealed class FolderWatcher : IDisposable
     {
         var name = Path.GetFileNameWithoutExtension(path) + "." + w.Target.ToLowerInvariant();
         if (File.Exists(Path.Combine(Path.GetDirectoryName(path)!, name))) return true;
-        var o = Config.Now.OutputDir;
+        var o = Paths.ChosenDir(w.Target.ToLowerInvariant());
         return o.Length > 0 && File.Exists(Path.Combine(o, name));
     }
 
@@ -180,16 +180,37 @@ sealed class FolderWatcher : IDisposable
     }
 
     /// Processa o que já está na pasta (pasta nova, configuração mudada ou avisos perdidos).
-    public void ScanExisting() => _ = Task.Run(() => ScanDir(w.Folder));
+    /// Devolve true quando tudo o que estava na pasta foi visto até o fim. Se o programa fechar (ou a pasta for
+    /// desligada) antes disso, a pasta não conta como varrida e os que faltaram são retomados na próxima vez.
+    public Task<bool> ScanExisting() => Task.Run(async () =>
+    {
+        // Arquivo que outro vigia desta pasta (o de antes de uma mudança de opção) ainda segura não entra na fila:
+        // espera ele soltar e olha de novo, senão a pasta contaria como varrida com arquivo por fazer.
+        while (true)
+        {
+            var work = new List<Task>();
+            bool busy = false;
+            if (!ScanDir(w.Folder, work, () => busy = true)) return false;
+            await Task.WhenAll(work);
+            if (stop.IsCancellationRequested) return false;
+            if (!busy) return true;
+            try { await Task.Delay(2000, stop.Token); } catch (OperationCanceledException) { return false; }
+        }
+    });
 
-    void ScanDir(string dir)
+    bool ScanDir(string dir, List<Task>? work = null, Action? busy = null)
     {
         try
         {
             var opts = new EnumerationOptions { RecurseSubdirectories = w.Subfolders, IgnoreInaccessible = true };
-            foreach (var f in Directory.EnumerateFiles(dir, "*", opts)) Enqueue(f, true);
+            foreach (var f in Directory.EnumerateFiles(dir, "*", opts))
+            {
+                if (pending.ContainsKey(f)) busy?.Invoke();
+                if (Enqueue(f, true) is { } task) work?.Add(task);
+            }
+            return true;
         }
-        catch (Exception ex) { Log.Write($"vigia {dir}: {ex.Message}"); }
+        catch (Exception ex) { Log.Write($"vigia {dir}: {ex.Message}"); return false; }
     }
 
     static bool Locked(string path)
@@ -283,12 +304,16 @@ static class Watchers
     /// Quais pastas ligadas existem agora; se mudar (pasta apagada, pendrive tirado ou recolocado), religa os vigias.
     static string State() => string.Join("|", Config.Now.WatchFolders.Where(w => w.Enabled).Select(w => w.Folder + "=" + w.Exists));
 
+    static readonly HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+
     /// Pasta apagada (a unidade continua lá, só a pasta sumiu) sai da lista. Unidade ausente (pendrive, rede) fica, esperando voltar.
     static bool Prune()
     {
         var gone = Config.Now.WatchFolders.Where(w =>
         {
-            if (w.Exists) return false;
+            if (w.Exists) { seen.Add(w.Folder); return false; }
+            // Pasta que nunca existiu neste computador (configuração importada de outro) fica esperando existir.
+            if (!seen.Contains(w.Folder)) return false;
             try { var root = Path.GetPathRoot(w.Folder); return !string.IsNullOrEmpty(root) && Directory.Exists(root); }
             catch { return false; }
         }).ToList();
@@ -312,6 +337,17 @@ static class Watchers
         else App.Toast.Show("Pasta monitorada: não deu certo", $"{Path.GetFileName(src)}: {err}", error: true);
     });
 
+    /// A varredura dos antigos terminou: anota, para não refazer a cada abertura.
+    static void Scanned(string key, FolderWatcher watcher) => Application.Current?.Dispatcher.BeginInvoke(() =>
+    {
+        lock (running)
+        {
+            if (!running.TryGetValue(key, out var now) || !ReferenceEquals(now, watcher) || Config.Now.WatchScanned.Contains(key)) return;
+            Config.Now.WatchScanned.Add(key);
+            Config.Now.Save();
+        }
+    });
+
     /// Liga os vigias. Pasta nova (ou com configuração mudada) processa uma vez o que já está nela;
     /// as já varridas ficam em Config.WatchScanned, para não refazer a cada abertura.
     public static void Apply()
@@ -329,6 +365,7 @@ static class Watchers
                 fw.Dispose();
                 running.Remove(k);
             }
+            bool unmarked = false;
             foreach (var (k, w) in want)
             {
                 if (running.ContainsKey(k)) continue;
@@ -336,115 +373,135 @@ static class Watchers
                 {
                     var fw = new FolderWatcher(w.Copy(), Report);
                     running[k] = fw;
-                    if (rescan.Contains(k) || !Config.Now.WatchScanned.Contains(k)) fw.ScanExisting();
+                    if (rescan.Contains(k) || !Config.Now.WatchScanned.Contains(k))
+                    {
+                        // Varredura refeita (avisos perdidos): a marca antiga sai já, e só volta quando esta terminar.
+                        if (Config.Now.WatchScanned.Remove(k)) unmarked = true;
+                        var key = k;
+                        fw.ScanExisting().ContinueWith(t => { if (t.Status == TaskStatus.RanToCompletion && t.Result) Scanned(key, fw); }, TaskScheduler.Default);
+                    }
                 }
                 catch (Exception ex) { Log.Write($"vigia {w.Folder}: {ex.Message}"); }
             }
-            var keys = running.Keys.ToList();
-            if (!keys.ToHashSet().SetEquals(Config.Now.WatchScanned)) { Config.Now.WatchScanned = keys; Config.Now.Save(); }
+            // Ficam anotadas só as pastas ligadas cuja varredura já terminou (Scanned acrescenta as novas quando acabam).
+            var keys = Config.Now.WatchScanned.Where(running.ContainsKey).Distinct().ToList();
+            if (unmarked || keys.Count != Config.Now.WatchScanned.Count) { Config.Now.WatchScanned = keys; Config.Now.Save(); }
             lastState = State();
             timer ??= new Timer(_ => Recheck(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
         }
     }
 }
 
-/// Janela para escolher as pastas monitoradas.
-sealed class WatchWindow : Window
+/// Janela de uma pasta monitorada (nova ou já existente): o que fazer com o que chegar nela.
+sealed class WatchEdit : Window
 {
-    readonly List<WatchFolder> items;
-    readonly StackPanel list = new();
+    readonly WatchFolder w;
+    readonly StackPanel options = new();
 
-    public static List<WatchFolder>? Ask(Window owner, List<WatchFolder> current)
+    public static WatchFolder? Ask(Window owner, WatchFolder folder, bool isNew)
     {
-        var w = new WatchWindow(current) { Owner = owner };
-        return w.ShowDialog() == true ? w.items : null;
-    }
-
-    internal WatchWindow(List<WatchFolder> current)
-    {
-        items = current.Select(x => x.Copy()).ToList();
-        Title = "Mexerica: pastas monitoradas";
-        Width = 600; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        MaxHeight = Math.Max(420, SystemParameters.WorkArea.Height * 0.9); // muitas pastas ou tela baixa: rola em vez de sair da tela
-        Ui.Dark(this);
-        var st = new StackPanel { Margin = new Thickness(22, 8, 22, 8) };
-        st.Children.Add(new TextBlock
-        {
-            Text = "Tudo o que chegar numa pasta monitorada é convertido sozinho para o formato escolhido, ao lado do original, ou comprimido quando passar do tamanho escolhido, ou as duas coisas. O que já está na pasta também é processado ao salvar. Ex.: Downloads → PDF.",
-            Foreground = Ui.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12),
-        });
-        st.Children.Add(list);
-        var add = Ui.Button("Adicionar pasta…", false);
-        add.HorizontalAlignment = HorizontalAlignment.Left;
-        add.Click += (_, _) =>
-        {
-            var d = new Microsoft.Win32.OpenFolderDialog { Title = Tr.T("Pasta para monitorar") };
-            if (d.ShowDialog(this) != true) return;
-            if (items.Any(x => string.Equals(x.Folder.TrimEnd('\\'), d.FolderName.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)))
-            { Tr.Box(this, "Essa pasta já está na lista.", "Mexerica", MessageBoxButton.OK, MessageBoxImage.Information); return; }
-            items.Add(new WatchFolder { Folder = d.FolderName });
-            Fill();
-        };
-        st.Children.Add(add);
-        var ok = Ui.Button("Salvar", true);
-        var cancel = Ui.Button("Cancelar", false);
-        ok.Click += (_, _) => DialogResult = true;
-        cancel.Click += (_, _) => DialogResult = false;
-        Content = Ui.Scrolling(st, cancel, ok);
-        Fill();
+        var window = new WatchEdit(folder, isNew) { Owner = owner };
+        return window.ShowDialog() == true ? window.w : null;
     }
 
     static readonly string[] formats = { "PDF", "JPG", "PNG", "WEBP", "AVIF", "HEIC", "MP4", "MP3", "M4A", "DOCX", "TXT", "XLSX", "CSV", "EPUB", "ZIP" };
 
-    static TextBox Mb(double value, Action<double> set)
+    internal WatchEdit(WatchFolder folder, bool isNew)
     {
-        var t = Ui.Text(value.ToString("0.##"), 80);
+        w = folder.Copy();
+        Title = isNew ? "Mexerica: nova pasta monitorada" : "Mexerica: pasta monitorada";
+        Width = 560; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Ui.Dark(this);
+        var st = new StackPanel { Margin = new Thickness(24, 20, 24, 18) };
+
+        // Cabeçalho: a pasta.
+        var name = Path.GetFileName(w.Folder.TrimEnd('\\'));
+        var title = new TextBlock { Text = name.Length > 0 ? name : w.Folder, FontSize = 18, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+        var path = new TextBlock { Text = w.Folder, Foreground = Ui.Dim, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) };
+        Tr.Raw(title); Tr.Raw(path);
+        var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center, ToolTip = w.Folder };
+        names.Children.Add(title); names.Children.Add(path);
+        var glyph = Ui.Icon("\uE8B7", 26); glyph.Foreground = Ui.Orange; glyph.Margin = new Thickness(0, 0, 14, 0);
+        var head = new DockPanel { Margin = new Thickness(0, 0, 0, 18) };
+        DockPanel.SetDock(glyph, Dock.Left);
+        head.Children.Add(glyph); head.Children.Add(names);
+        st.Children.Add(head);
+
+        // O que fazer: três opções lado a lado.
+        st.Children.Add(new TextBlock { Text = "O que fazer com o que chegar", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
+        var choices = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(-4, 0, -4, 14) };
+        foreach (var (value, label, note) in new[]
+        {
+            ("converter", "Converter", "Muda o formato de cada arquivo."),
+            ("comprimir", "Comprimir", "Diminui os arquivos grandes."),
+            ("ambos", "Os dois", "Converte e depois comprime."),
+        })
+        {
+            var text = new StackPanel();
+            text.Children.Add(new TextBlock { Text = label, FontWeight = FontWeights.SemiBold });
+            text.Children.Add(new TextBlock { Text = note, Foreground = Ui.Dim, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+            var choice = new RadioButton { Style = (Style)Tema.Dictionary()["Option"], GroupName = "acao", Content = text, IsChecked = w.Action == value, Margin = new Thickness(4, 0, 4, 0) };
+            var v = value;
+            choice.Checked += (_, _) => { w.Action = v; Fill(); };
+            choices.Children.Add(choice);
+        }
+        st.Children.Add(choices);
+        st.Children.Add(options);
+
+        var ok = Ui.Button(isNew ? "Adicionar" : "Salvar", true);
+        var cancel = Ui.Button("Cancelar", false);
+        ok.Click += (_, _) => DialogResult = true;
+        cancel.Click += (_, _) => DialogResult = false;
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, 0, 0) };
+        bar.Children.Add(cancel); bar.Children.Add(ok);
+        st.Children.Add(bar);
+        Content = st;
+        Fill();
+    }
+
+    static FrameworkElement Mb(double value, Action<double> set)
+    {
+        var t = Ui.Text(value.ToString("0.##"), 70);
         t.TextChanged += (_, _) =>
         {
             if (double.TryParse(t.Text.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) && d >= 0) set(d);
         };
-        return t;
+        var unit = new TextBlock { Text = "MB", Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+        Tr.Raw(unit);
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(t); row.Children.Add(unit);
+        return row;
     }
 
+    /// As opções que valem para a escolha de agora.
     void Fill()
     {
-        list.Children.Clear();
-        if (items.Count == 0) list.Children.Add(new TextBlock { Text = "Nenhuma pasta ainda.", Foreground = Ui.Dim, Margin = new Thickness(0, 0, 0, 10) });
-        foreach (var w in items)
+        options.Children.Clear();
+        var rows = new List<FrameworkElement>();
+        if (w.Action != "comprimir")
         {
-            var box = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
-            var head = new DockPanel();
-            var rm = Ui.Button("Remover", false);
-            rm.Click += (_, _) => { items.Remove(w); Fill(); };
-            DockPanel.SetDock(rm, Dock.Right);
-            head.Children.Add(rm);
-            var name = Path.GetFileName(w.Folder.TrimEnd('\\'));
-            var title = new StackPanel { VerticalAlignment = VerticalAlignment.Center, ToolTip = w.Folder };
-            title.Children.Add(new TextBlock { Text = name.Length > 0 ? name : w.Folder, Foreground = System.Windows.Media.Brushes.White, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-            title.Children.Add(new TextBlock { Text = w.Folder, Foreground = Ui.Dim, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis });
-            head.Children.Add(title);
-            box.Children.Add(head);
-            if (!w.Exists)
-                box.Children.Add(new TextBlock { Text = Tr.T("Pasta não encontrada (unidade desconectada?). Volta a funcionar sozinha quando ela aparecer."), Foreground = Ui.Orange, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
-            box.Children.Add(Ui.Row("O que fazer", Ui.Combo(new[] { ("converter", "Converter"), ("comprimir", "Comprimir"), ("ambos", "Converter e comprimir") }, w.Action, v => { w.Action = v; Fill(); })));
-            if (w.Action != "comprimir")
-            {
-                var known = formats.FirstOrDefault(f => f.Equals(w.Target, StringComparison.OrdinalIgnoreCase));
-                if (known != null) w.Target = known;
-                var fmts = known != null ? formats : formats.Append(w.Target).ToArray();
-                box.Children.Add(Ui.Row("Converter para", Ui.Combo(fmts.Select(f => (f, f)), w.Target, v => w.Target = v)));
-            }
-            if (w.Action != "converter")
-            {
-                box.Children.Add(Ui.Row("Comprimir só os maiores que (MB)", Mb(w.MinMb, v => w.MinMb = v)));
-                box.Children.Add(Ui.Row("Deixar com até (MB; 0 = compressão média)", Mb(w.TargetMb, v => w.TargetMb = v)));
-                box.Children.Add(new TextBlock { Text = Tr.T("Vale para PDF, imagem, vídeo e áudio. O comprimido fica com o nome do arquivo; o que chegou vai para a subpasta \"originais\"."), Foreground = Ui.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
-            }
-            box.Children.Add(Ui.Check("Ligada", w.Enabled, v => w.Enabled = v));
-            box.Children.Add(Ui.Check("Incluir subpastas", w.Subfolders, v => w.Subfolders = v));
-            if (w.Action == "converter")
-                box.Children.Add(Ui.Check("Guardar os originais numa subpasta \"originais\"", w.MoveOriginals, v => w.MoveOriginals = v));
-            list.Children.Add(box);
+            var known = formats.FirstOrDefault(f => f.Equals(w.Target, StringComparison.OrdinalIgnoreCase));
+            if (known != null) w.Target = known;
+            var fmts = known != null ? formats : formats.Append(w.Target).ToArray();
+            rows.Add(Ui.Setting("Converter para", Ui.Combo(fmts.Select(f => (f, f)), w.Target, v => w.Target = v),
+                "O arquivo novo fica ao lado do que chegou. O que já está nesse formato, ou não pode virar esse formato, fica como está."));
         }
+        if (w.Action != "converter")
+        {
+            rows.Add(Ui.Setting("Comprimir os maiores que", Mb(w.MinMb, v => w.MinMb = v),
+                "Só o que passar deste tamanho é comprimido. Vale para PDF, imagem, vídeo e áudio. O comprimido fica com o nome do arquivo; o que chegou vai para a subpasta \"originais\"."));
+            rows.Add(Ui.Setting("Deixar com até", Mb(w.TargetMb, v => w.TargetMb = v),
+                "Tamanho máximo de cada arquivo comprimido, como o limite de um sistema de envio. Com 0, faz uma compressão média, sem tamanho certo."));
+        }
+        rows.Add(Ui.Setting("Incluir as subpastas", Ui.Switch(w.Subfolders, v => w.Subfolders = v)));
+        if (w.Action == "converter")
+            rows.Add(Ui.Setting("Guardar os originais numa subpasta \"originais\"", Ui.Switch(w.MoveOriginals, v => w.MoveOriginals = v),
+                "Depois de converter, o arquivo que chegou sai da pasta e vai para a subpasta \"originais\", para a pasta ficar só com os convertidos."));
+        options.Children.Add(Ui.Card(rows.ToArray()));
+        options.Children.Add(new TextBlock
+        {
+            Text = "O que já está na pasta também é processado ao salvar.",
+            Foreground = Ui.Dim, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, -4, 0, 10),
+        });
     }
 }

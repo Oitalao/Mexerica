@@ -47,7 +47,7 @@ static class LibreOfficeSetup
         catch (OperationCanceledException) { App.Toast.Show("Cancelado", "O LibreOffice não foi instalado."); }
         catch (HttpRequestException) { App.Toast.Show("Sem conexão com a internet", "Não deu para baixar o LibreOffice. Tente de novo quando estiver conectado.", error: true); }
         catch (Exception ex) { Log.Write("libreoffice: " + ex); App.Toast.Show("Não deu para instalar o LibreOffice", ex.Message, error: true); }
-        finally { busy = false; Paths.TryDelete(dir); }
+        finally { App.Toast.Finish(job); busy = false; Paths.TryDelete(dir); }
     }
 
     /// Versão estável mais nova, direto do site oficial (o endereço redireciona para o espelho mais próximo).

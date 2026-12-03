@@ -239,8 +239,9 @@ sealed class PdfRedactWindow : Window
         var undo = Ui.Button("Desfazer", false); var clear = Ui.Button("Limpar página", false);
         prev.Click += async (_, _) => await Show(current - 1);
         next.Click += async (_, _) => await Show(current + 1);
-        undo.Click += (_, _) => { if (marks.TryGetValue(current, out var l) && l.Count > 0) { l.RemoveAt(l.Count - 1); DrawMarks(); } };
-        clear.Click += (_, _) => { marks.Remove(current); DrawMarks(); };
+        // Enquanto a página troca, a tela ainda mostra a anterior: os botões não mexem nas tarjas de uma página que não se vê.
+        undo.Click += (_, _) => { if (layer.IsHitTestVisible && marks.TryGetValue(current, out var l) && l.Count > 0) { l.RemoveAt(l.Count - 1); DrawMarks(); } };
+        clear.Click += (_, _) => { if (!layer.IsHitTestVisible) return; marks.Remove(current); DrawMarks(); };
         nav.Children.Add(prev); nav.Children.Add(pageLabel); nav.Children.Add(next); nav.Children.Add(undo); nav.Children.Add(clear);
         top.Children.Add(nav);
 

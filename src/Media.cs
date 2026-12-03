@@ -275,7 +275,8 @@ static class Ff
                 await Run(copy, info.Duration);
                 return dst;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException) { Paths.TryDelete(dst); Log.Write($"cópia de áudio falhou, recodificando: {ex.Message}"); }
+            catch (OperationCanceledException) { Paths.TryDelete(dst); throw; }
+            catch (Exception ex) { Paths.TryDelete(dst); Log.Write($"cópia de áudio falhou, recodificando: {ex.Message}"); }
         }
         var a = new List<string> { "-i", src, "-vn", "-map_metadata", "0" };
         a.AddRange(AudioOpts(ext, src)); a.AddRange(AudioFit(src, ext));
@@ -315,7 +316,8 @@ static class Ff
         if (ext is "mp4" or "mov" or "m4v") a.AddRange(new[] { "-movflags", "+faststart" });
         a.Add(dst);
         try { await Run(a, info.Duration); return true; }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) { Paths.TryDelete(dst); throw; }
+        catch (Exception ex)
         {
             Paths.TryDelete(dst);
             Log.Write($"troca de envelope falhou ({Path.GetFileName(src)} → {ext}), recodificando: {ex.Message}");
@@ -459,6 +461,7 @@ static class Ff
         var dst = Paths.Out(src, ext, "quadro " + t.ToString("0.#", CultureInfo.GetCultureInfo("pt-BR")) + "s");
         var a = new List<string> { "-ss", (Math.Floor(t * 1_000_000) / 1_000_000).ToString("0.######", Inv), "-i", src, "-frames:v", "1" };
         if (ext == "jpg") a.AddRange(new[] { "-q:v", "2" });
+        a.AddRange(new[] { "-update", "1" }); // um arquivo só: "%" no nome não vira numeração
         a.Add(dst);
         await Guard(dst, Run(a));
         if (!File.Exists(dst)) throw new Exception("Esse ponto passa do fim do vídeo");
@@ -544,7 +547,7 @@ static class Ff
         var bounds = new List<double> { 0 }; bounds.AddRange(cuts); bounds.Add(dur);
         bool video = HasVideo(src);
         var ext = video ? VOut(src) : AOut(src);
-        var dir = Paths.OutDir(src, "partes");
+        var dir = Paths.OutDir(src, "partes", ext);
         Directory.CreateDirectory(dir);
         var b = Path.GetFileNameWithoutExtension(src);
         var sampleRate = SampleRate(src);
@@ -573,7 +576,7 @@ static class Ff
                 if (fps?.Length == 2 && double.TryParse(fps[0], NumberStyles.Float, Inv, out var numerator) &&
                     double.TryParse(fps[1], NumberStyles.Float, Inv, out var denominator) && numerator > 0)
                     delta += denominator / numerator / 2;
-                a.AddRange(new[] { "-f", "segment", "-segment_times", times, "-segment_time_delta", delta.ToString("0.#########", Inv), "-reset_timestamps", "1", "-segment_start_number", "1", Path.Combine(dir, b.Replace("%", "%%") + " %02d." + ext) });
+                a.AddRange(new[] { "-f", "segment", "-segment_times", times, "-segment_time_delta", delta.ToString("0.#########", Inv), "-reset_timestamps", "1", "-segment_start_number", "1", Path.Combine(dir, b).Replace("%", "%%") + " %02d." + ext });
                 await Run(a, dur);
             }
             else
@@ -610,13 +613,14 @@ static class Ff
         "mp3" => "libmp3lame", "vorbis" => "libvorbis", "opus" => "libopus", _ => codec,
     };
 
-    public static async Task<string> Concat(string[] files, bool video, string? name = null)
+    /// to: caminho sem extensão para o resultado (a extensão é a que o próprio Concat escolhe).
+    public static async Task<string> Concat(string[] files, bool video, string? name = null, string? to = null)
     {
         var tmp = Paths.Temp();
         try
         {
             var ext = video ? VOut(files[0]) : AOut(files[0]);
-            var dst = Paths.Out(files[0], ext, name: name);
+            var dst = to != null ? to + "." + ext : Paths.Out(files[0], ext, name: name);
             var infos = files.Select(Read).ToArray();
             var first = infos[0];
             double total = infos.Sum(i => i.Duration);
@@ -631,7 +635,7 @@ static class Ff
                 // mostrar a segunda parte estragada. Iguala ao primeiro arquivo (tamanho, quadros por segundo, canais).
                 Paths.TryDelete(dst);
                 var vext = video ? (ext is "mp4" or "mov" or "mkv" or "m4v" ? ext : "mp4") : ext;
-                if (vext != ext) dst = Paths.Out(files[0], vext, name: name);
+                if (vext != ext) dst = to != null ? to + "." + vext : Paths.Out(files[0], vext, name: name);
                 var a = new List<string>();
                 var fc = new StringBuilder();
                 int rate = targetAudio?.Rate > 0 ? targetAudio.Rate : 48000;
