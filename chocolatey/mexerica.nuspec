@@ -25,6 +25,8 @@ Everything runs locally; the original file is never changed.
 
 ## Package notes
 
+Requires Windows 10 version 2004 (build 19041) or newer, or Windows 11, 64-bit. On older systems (including Windows Server 2019) the installation stops with a message.
+
 The installer installs Mexerica for the current user (`%LOCALAPPDATA%\Programs\Mexerica`). The interface is available in 13 languages, including English.
 ]]></description>
     <releaseNotes>https://github.com/Oitalao/Mexerica/releases/tag/v1.5.0</releaseNotes>
